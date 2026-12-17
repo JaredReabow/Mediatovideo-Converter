@@ -70,10 +70,10 @@ def macos_package(args: argparse.Namespace) -> None:
     with tempfile.TemporaryDirectory(prefix="mediatovideo-store-") as temporary:
         working = Path(temporary)
         bundle = working / source.name
-        macos_run("/usr/bin/ditto", source, bundle)
+        macos_run("/usr/bin/ditto", "--noqtn", source, bundle)
         contents = bundle / "Contents"
-        shutil.copy2(args.profile, contents / "embedded.provisionprofile")
-        shutil.copy2(args.icon, contents / "Resources/AppIcon.icns")
+        shutil.copyfile(args.profile, contents / "embedded.provisionprofile")
+        shutil.copyfile(args.icon, contents / "Resources/AppIcon.icns")
         info.update(
             CFBundleIconFile="AppIcon.icns",
             CFBundleShortVersionString=manifest["application"]["version"],
@@ -114,6 +114,9 @@ def macos_package(args: argparse.Namespace) -> None:
         (contents / "Resources/BUILD-MANIFEST.json").write_text(
             json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
+        attributes = macos_run("/usr/bin/xattr", "-r", bundle, capture=True)
+        if b"com.apple.quarantine" in attributes:
+            raise ValueError("Quarantine metadata is present in the package staging copy.")
         macos_sign(bundle, args.app_identity, app_entitlements)
         macos_run("/usr/bin/codesign", "--verify", "--strict", "--deep", bundle)
         macos_run("/usr/bin/productbuild", "--component", bundle, "/Applications",
