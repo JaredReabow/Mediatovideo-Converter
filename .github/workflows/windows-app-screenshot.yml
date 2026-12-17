@@ -1,0 +1,48 @@
+name: Windows Store listing screenshot
+
+on:
+  push:
+    branches: [codex/windows-app-screenshot-0.4.3]
+
+permissions:
+  contents: read
+
+jobs:
+  screenshot:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14.8"
+      - name: Build the validated application revision
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'windows-x64-ffmpeg-8.1.4-static.zip'
+          Invoke-WebRequest https://github.com/JaredReabow/Mediatovideo-Converter/releases/download/windows-ffmpeg-8.1.4-static/windows-x64-ffmpeg-8.1.4-static.zip -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '0f72ca3e6ea2abcc388ca8c773f7d1e3312d04297e2d0137a60bfd6e429792cb') {
+            throw 'FFmpeg archive digest differs from the qualified native package.'
+          }
+          $tools = Join-Path $env:RUNNER_TEMP 'video-tools'
+          Expand-Archive $archive -DestinationPath $tools
+          $encoder = Get-ChildItem $tools -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          $licence = Get-ChildItem $tools -Recurse -Filter LICENSE.txt | Select-Object -First 1
+          if (!$encoder -or !$licence) { throw 'The FFmpeg release layout is incomplete.' }
+          python -m pip install "pyinstaller==6.22.3"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/build_app.py --store-managed --ffmpeg-bin $encoder.Directory.FullName --ffmpeg-license $licence.FullName --output-dir dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Capture only the application window
+        shell: pwsh
+        run: |
+          python scripts/ci/capture_windows_app.py --executable 'dist/Mediatovideo Converter/Mediatovideo Converter.exe' --output 'listing/Mediatovideo-Converter-windows-desktop.png' --width 1440 --height 900
+      - uses: actions/upload-artifact@v4
+        with:
+          name: microsoft-store-desktop-screenshot
+          path: listing/Mediatovideo-Converter-windows-desktop.png
+          retention-days: 1
+          if-no-files-found: error
