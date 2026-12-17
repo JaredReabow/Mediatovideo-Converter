@@ -32,6 +32,14 @@ jobs:
           $encoder = Get-ChildItem $tools -Recurse -Filter ffmpeg.exe | Select-Object -First 1
           $licence = Get-ChildItem $tools -Recurse -Filter LICENSE.txt | Select-Object -First 1
           if (!$encoder -or !$licence) { throw 'The FFmpeg release layout is incomplete.' }
+          # The hosted desktop is 1024 px wide. In this throwaway screenshot build
+          # let Tk lay out the same real app window beyond the virtual monitor.
+          $uiPath = 'mediatovideo_converter/WEB_UI.py'
+          $source = Get-Content $uiPath -Raw
+          $geometry = 'self._root.geometry("900x780")'
+          if (!$source.Contains($geometry)) { throw 'Expected desktop geometry anchor is missing.' }
+          $expanded = 'self._root.maxsize(1600, 1100)' + [char]10 + '        self._root.geometry("1440x900")'
+          Set-Content $uiPath ($source.Replace($geometry, $expanded)) -Encoding utf8
           python -m pip install "pyinstaller==6.22.3"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/build_app.py --store-managed --ffmpeg-bin $encoder.Directory.FullName --ffmpeg-license $licence.FullName --output-dir dist
