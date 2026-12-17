@@ -121,8 +121,9 @@ jobs:
           $savedPath = $env:PATH
           try {
             $env:PATH = ""
-            & (Join-Path $env:BUNDLE "Mediatovideo Converter.exe") --self-test --self-test-report $report
-            if ($LASTEXITCODE -ne 0) { throw "Frozen self-test exited $LASTEXITCODE" }
+            $exe = Join-Path $env:BUNDLE "Mediatovideo Converter.exe"
+            $process = Start-Process -FilePath $exe -ArgumentList @("--self-test", "--self-test-report", $report) -Wait -PassThru -NoNewWindow
+            if ($process.ExitCode -ne 0) { throw "Frozen self-test exited $($process.ExitCode)" }
           } finally {
             $env:PATH = $savedPath
           }
