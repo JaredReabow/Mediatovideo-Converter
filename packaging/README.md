@@ -32,6 +32,10 @@ by date or camera folder. Choose lossless MKV stream copy or H.264/AAC MP4 for
 wider playback compatibility. You can also convert individual MKV recordings to
 MP4. Conversion runs locally with progress and cancellation.
 
+**Support URL:** https://github.com/JaredReabow/Mediatovideo-Converter/issues/new
+
+**Privacy policy:** https://github.com/JaredReabow/Mediatovideo-Converter/blob/codex/store-distribution/docs/PRIVACY.md
+
 Use screenshots from the final packaged interfaces with synthetic camera clips.
 The Store-managed build includes its video tools and leaves installation and
 updates to the distribution channel. Review the final package's network,

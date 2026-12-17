@@ -11,6 +11,7 @@ import queue
 import subprocess
 import sys
 import threading
+import webbrowser
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -53,6 +54,10 @@ _NAMING_LABELS = {
     "Month-Day (07-17)": NamingMode.MONTH_DAY,
     "Month-Day-Category (07-17-Camera1)": NamingMode.MONTH_DAY_CATEGORY,
 }
+_PRIVACY_POLICY_URL = (
+    "https://github.com/JaredReabow/Mediatovideo-Converter"
+    "/blob/codex/store-distribution/docs/PRIVACY.md"
+)
 _MAX_UI_MESSAGES = 5000
 _MAX_LOG_LINES = 2000
 _READY_MESSAGE = (
@@ -695,6 +700,23 @@ class MediaToVideoApp:
             padding=(6, 4),
         )
         status.grid(row=6, column=0, sticky="ew", pady=(10, 0))
+        if distribution_store_managed():
+            ttk.Button(
+                outer, text="Privacy policy", command=self._open_privacy_policy
+            ).grid(row=7, column=0, sticky="e", pady=(4, 0))
+
+    def _open_privacy_policy(self) -> None:
+        """Open the published privacy policy in the user's browser."""
+        try:
+            if sys.platform == "darwin":
+                subprocess.Popen(["/usr/bin/open", _PRIVACY_POLICY_URL])
+                return
+            if webbrowser.open(_PRIVACY_POLICY_URL):
+                return
+        except OSError:
+            pass
+        messagebox.showwarning("Privacy policy", f"Open this address in your browser:\n{_PRIVACY_POLICY_URL}")
+
 
     def _add_path_row(
         self,
