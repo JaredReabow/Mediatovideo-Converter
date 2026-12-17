@@ -156,9 +156,12 @@ jobs:
           @'
           import os, zipfile
           from pathlib import Path
+          from urllib.parse import unquote
           package = Path(os.environ["MSIX_OUT"])
           with zipfile.ZipFile(package) as archive:
-              names = {name.replace("\\", "/").lstrip("/") for name in archive.namelist()}
+              # MakeAppx URL-encodes entry names (for example spaces as %20), so
+              # decode them before comparing against manifest payload paths.
+              names = {unquote(name).replace("\\", "/").lstrip("/") for name in archive.namelist()}
               print("Package entries:", len(names))
               print("Root entries:", sorted(name for name in names if "/" not in name))
               required = {
@@ -252,10 +255,12 @@ jobs:
           @'
           import os, zipfile
           from xml.etree import ElementTree
+          from urllib.parse import unquote
 
           package = os.environ["MSIX_PATH"]
           with zipfile.ZipFile(package) as archive:
-              names = {name.replace("\\", "/").lstrip("/") for name in archive.namelist()}
+              # MakeAppx URL-encodes entry names, so decode before comparing.
+              names = {unquote(name).replace("\\", "/").lstrip("/") for name in archive.namelist()}
               required = {
                   "AppxManifest.xml",
                   "Mediatovideo Converter.exe",
