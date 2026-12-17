@@ -242,6 +242,7 @@ jobs:
         shell: pwsh
         env:
           ARTIFACT_PASSWORD: ${{ secrets.WINDOWS_STORE_CANDIDATE_0_4_3_ARTIFACT_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = "Stop"
           if ($env:PROCESSOR_ARCHITECTURE -notmatch "ARM64") { throw "Expected the Defender-enabled ARM64 runner; got $env:PROCESSOR_ARCHITECTURE" }
