@@ -96,13 +96,19 @@ def macos_package(args: argparse.Namespace) -> None:
         for candidate in sorted(frameworks.rglob("*"), key=lambda path: -len(path.parts)):
             if macos_mach_o(candidate):
                 inherited = (
-                    ENTITLEMENTS / "VideoTool.entitlements" if candidate in video_tools else None
+                    ENTITLEMENTS / "VideoTool.entitlements" if candidate.resolve() in video_tools else None
                 )
                 macos_sign(candidate, args.app_identity, inherited)
             elif not candidate.is_symlink() and candidate.is_dir() and candidate.suffix == ".framework":
                 macos_sign(candidate, args.app_identity)
         for name in ("ffmpeg", "ffprobe"):
-            with (tools / name).open("rb") as stream:
+            tool = tools / name
+            embedded = plistlib.loads(macos_run(
+                "/usr/bin/codesign", "-d", "--entitlements", "-", tool, capture=True
+            ))
+            if embedded != {"com.apple.security.app-sandbox": True, "com.apple.security.inherit": True}:
+                raise ValueError(f"Unexpected sandbox entitlements on {name}.")
+            with tool.open("rb") as stream:
                 manifest["hashes"][name] = hashlib.file_digest(stream, "sha256").hexdigest()
         (contents / "Resources/BUILD-MANIFEST.json").write_text(
             json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
