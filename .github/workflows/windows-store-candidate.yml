@@ -331,7 +331,11 @@ jobs:
             -PUAProtection 2 `
             -SubmitSamplesConsent 1 `
             -ScanAvgCPULoadFactor 50
-          Set-MpPreference -ExclusionPath @() -ExclusionProcess @() -ExclusionExtension @()
+          # Clear any inherited exclusions, but Set-MpPreference rejects empty arrays.
+          $preference = Get-MpPreference
+          if ($preference.ExclusionPath.Count -gt 0) { Set-MpPreference -ExclusionPath @() }
+          if ($preference.ExclusionProcess.Count -gt 0) { Set-MpPreference -ExclusionProcess @() }
+          if ($preference.ExclusionExtension.Count -gt 0) { Set-MpPreference -ExclusionExtension @() }
           $status = Get-MpComputerStatus
           if (!$status.AMServiceEnabled -or !$status.AntivirusEnabled) { throw "Defender is not active: $($status | Out-String)" }
           Update-MpSignature -ErrorAction Stop
