@@ -514,8 +514,12 @@ def diagnostics_recovery_text() -> str:
         except (OSError, RuntimeError):
             location = "No diagnostic log could be created; check the user profile and temporary directory."
 
+    from .distribution import distribution_store_managed
+
     requirements = _diagnostics_runtime_requirements()
-    if _diagnostics_is_frozen():
+    if distribution_store_managed():
+        guidance = "Python and Tk are included. Reinstall the application through its store."
+    elif _diagnostics_is_frozen():
         guidance = (
             "This is the packaged application, so Python and Tk are included: "
             "install the latest version again from a fresh download and try once more."

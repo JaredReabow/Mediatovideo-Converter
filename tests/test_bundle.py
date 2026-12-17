@@ -163,6 +163,21 @@ class ToolValidationTests(unittest.TestCase):
         self.assertTrue(report["features"]["libx264"])  # type: ignore[index]
         self.assertTrue(report["features"]["concat"])  # type: ignore[index]
 
+    def test_mac_store_requires_videotoolbox_and_rejects_gpl_tools(self) -> None:
+        with self.assertRaisesRegex(FFmpegCompatibilityError, "GPL"):
+            converter_verify_tools("ffmpeg", "ffprobe", fake_tool_runner(), macos_store=True)
+        with self.assertRaisesRegex(FFmpegCompatibilityError, "h264_videotoolbox"):
+            converter_verify_tools(
+                "ffmpeg", "ffprobe", fake_tool_runner(configuration="--enable-videotoolbox"),
+                macos_store=True,
+            )
+        runner = fake_tool_runner(
+            encoders=" V..... h264_videotoolbox  H.264\n A..... aac  AAC\n",
+            configuration="--enable-videotoolbox",
+        )
+        report = converter_verify_tools("ffmpeg", "ffprobe", runner, macos_store=True)
+        self.assertTrue(report["features"]["h264_videotoolbox"])
+
     def test_newer_major_version_is_accepted(self) -> None:
         report = converter_verify_tools(
             "ffmpeg", "ffprobe", runner=fake_tool_runner(version="9.0.0")

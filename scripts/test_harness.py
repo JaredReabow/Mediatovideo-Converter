@@ -17,7 +17,10 @@ def test_harness_main() -> int:
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(root))
-    suite = unittest.defaultTestLoader.discover(str(root / 'tests'))
+    suite = unittest.TestSuite()
+    test_directories = [root / 'tests', *sorted((root / 'packaging').glob('*/tests'))]
+    for directory in test_directories:
+        suite.addTests(unittest.TestLoader().discover(str(directory)))
     success = unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful()
     if args.integration:
         # Run even after unit failures so one module cannot mask integration errors.

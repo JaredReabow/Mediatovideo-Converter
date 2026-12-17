@@ -109,7 +109,10 @@ def run_app_launch_gui() -> int:
     if status != 0:
         runtime.runtime_report_failure(failure)
         return 2
-    run_app_prepare_recovery()
+    from mediatovideo_converter.distribution import distribution_store_managed
+
+    if not distribution_store_managed():
+        run_app_prepare_recovery()
     try:
         from mediatovideo_converter.WEB_UI import web_ui_main
     except ModuleNotFoundError as error:

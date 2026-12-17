@@ -1,0 +1,16 @@
+# Mediatovideo Converter tracker
+
+## Done
+
+- Camera folder scanning, grouping, MKV and MP4 output, standalone MKV conversion, progress and cancellation.
+- Bundled runtime and video tools on macOS and Windows. Offline recovery for supported standalone bundles.
+- Store-managed packaging mode and draft distribution metadata.
+
+## Store release in progress
+
+- [ ] Confirm distribution rights and preserve exact corresponding source and notices for the packaged third-party binaries.
+- [ ] Verify the Mac App Store sandbox build on macOS with the approved Tk runtime and the app's own provisioning profile.
+- [ ] Package, install, scan and exercise the Windows MSIX on a clean Windows system.
+- [ ] Build and exercise the native Linux archive on its declared x64 baseline.
+- [ ] Verify Australian base price and equivalent storefront tiers after obtaining the product identities.
+- [ ] Validate storefront-origin installs after approval.

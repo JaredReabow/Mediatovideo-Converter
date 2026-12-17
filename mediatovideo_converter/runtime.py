@@ -805,6 +805,10 @@ def runtime_no_repair_notice(text: str) -> str:
     explains why the Fix button is absent without importing or changing the
     recovery module's eligibility policy.
     """
+    from .distribution import distribution_store_managed
+
+    if distribution_store_managed():
+        return f"{str(text).rstrip()}\nReinstall the application through its store."
     return (
         "{}\nAutomatic repair is not available for this problem. Install the "
         "complete application again from a fresh download."

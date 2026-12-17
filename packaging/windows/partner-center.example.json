@@ -1,0 +1,12 @@
+{
+  "identity_name": "REPLACE_WITH_PARTNER_CENTER_IDENTITY_NAME",
+  "publisher": "CN=REPLACE_WITH_PARTNER_CENTER_PUBLISHER",
+  "publisher_display_name": "REPLACE_WITH_PARTNER_CENTER_PUBLISHER_DISPLAY_NAME",
+  "display_name": "Mediatovideo Converter",
+  "description": "Convert camera .media clips into videos.",
+  "version": "0.4.3",
+  "architecture": "x64",
+  "language": "en-us",
+  "min_version": "10.0.17763.0",
+  "max_version_tested": "10.0.22000.0"
+}

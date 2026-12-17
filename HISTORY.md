@@ -147,3 +147,8 @@ project history.
 - Native probes proved CREATE_NO_WINDOW executes the helper, unlike DETACHED_PROCESS, and ruled out empty PATH as the private-profile stall cause.
 - Replaced helper cmdlets with direct .NET file, directory, process, time, sleep, and relaunch operations. Preserved atomic results, empty-only cleanup, lock ownership, backup retention, and rollback.
 - Kept exact minimal-environment success, rollback, and deadline tests; added silent-exit rejection and removed temporary probe matrices after preserving diagnostic evidence.
+
+## 2026-12-17 — Version 0.4.3 store preparation
+
+- Prepared separate packaging for paid macOS, Windows and Linux distribution.
+- Added a store-managed build profile while retaining the standalone bundle path.

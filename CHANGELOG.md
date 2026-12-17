@@ -2,6 +2,12 @@
 
 All notable changes to Mediatovideo Converter are recorded here.
 
+## [0.4.3] — Store preparation
+
+- Added a store-managed bundle mode with bundled video tools and distributor-managed repair.
+- Prepared packaging for Mac App Store, Microsoft Store and Linux paid distribution.
+- The Mac App Store build stages user-selected media for sandboxed video tools and uses VideoToolbox H.264.
+
 ## [0.4.2] - 2026-10-05
 
 ### Added

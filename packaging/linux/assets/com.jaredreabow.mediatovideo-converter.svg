@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <rect x="16" y="16" width="480" height="480" rx="96" ry="96" fill="#121822"/>
+  <rect x="96" y="120" width="248" height="272" rx="28" ry="28" fill="#2f6df6"/>
+  <g fill="#121822">
+    <rect x="120" y="150" width="26" height="26" rx="6" ry="6"/>
+    <rect x="120" y="206" width="26" height="26" rx="6" ry="6"/>
+    <rect x="120" y="262" width="26" height="26" rx="6" ry="6"/>
+    <rect x="120" y="318" width="26" height="26" rx="6" ry="6"/>
+    <rect x="294" y="150" width="26" height="26" rx="6" ry="6"/>
+    <rect x="294" y="206" width="26" height="26" rx="6" ry="6"/>
+    <rect x="294" y="262" width="26" height="26" rx="6" ry="6"/>
+    <rect x="294" y="318" width="26" height="26" rx="6" ry="6"/>
+  </g>
+  <path d="M190 178 L190 334 L306 256 Z" fill="#e8b64c"/>
+  <path d="M360 196 H416 L396 176 M416 196 L396 216" fill="none" stroke="#e8b64c" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M360 300 H416 L396 280 M416 300 L396 320" fill="none" stroke="#5fa8ff" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

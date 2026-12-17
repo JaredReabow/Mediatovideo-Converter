@@ -27,6 +27,7 @@ if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from mediatovideo_converter import __version__ as APPLICATION_VERSION
+from mediatovideo_converter.distribution import STORE_MARKER
 from mediatovideo_converter.converter import (
     FFmpegCompatibilityError,
     FFmpegNotFoundError,
@@ -321,6 +322,8 @@ def build_app_main(
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--name", default=DEFAULT_APPLICATION_NAME)
+    parser.add_argument("--store-managed", action="store_true",
+                        help="Disable in-app repair and external video tools for store distribution.")
     parser.add_argument("--output-dir", type=Path, default=REPOSITORY_ROOT / "dist")
     parser.add_argument("--work-dir", type=Path, default=REPOSITORY_ROOT / "build")
     parser.add_argument(
@@ -336,6 +339,10 @@ def build_app_main(
         help="Provider licence file to copy into the bundle.",
     )
     arguments = parser.parse_args(argv)
+    if arguments.store_managed and not (
+        arguments.ffmpeg_license and arguments.ffmpeg_license.is_file()
+    ):
+        parser.error("--store-managed requires --ffmpeg-license with the provider's licence file.")
     generated_utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
     try:
@@ -353,7 +360,10 @@ def build_app_main(
 
     try:
         ffmpeg, ffprobe = converter_find_tools(arguments.ffmpeg_bin)
-        tools_report = converter_verify_tools(ffmpeg, ffprobe, runner=runner)
+        tools_report = converter_verify_tools(
+            ffmpeg, ffprobe, runner=runner,
+            macos_store=sys.platform == "darwin" and arguments.store_managed,
+        )
     except (FFmpegNotFoundError, FFmpegCompatibilityError) as error:
         print(
             f"{error}\n\nPass --ffmpeg-bin with a folder containing both tools.",
@@ -387,7 +397,9 @@ def build_app_main(
             print(f"  - {problem}", file=sys.stderr)
         return 1
 
-    output_kind = "macos-app" if sys.platform == "darwin" else "windows-folder"
+    output_kind = {"darwin": "macos-app", "win32": "windows-folder"}.get(
+        sys.platform, "linux-folder"
+    )
     output_path = (
         dist_dir / f"{arguments.name}.app"
         if sys.platform == "darwin"
@@ -396,6 +408,9 @@ def build_app_main(
     documents_dir = (
         output_path / "Contents" / "Resources" if output_kind == "macos-app" else output_path
     )
+    if arguments.store_managed:
+        marker = build_app_embedded_tools_root(dist_dir, arguments.name).parent / STORE_MARKER
+        marker.write_text("Store-managed distribution\n", encoding="utf-8")
     documents_dir.mkdir(parents=True, exist_ok=True)
     license_name = _copy_project_license(documents_dir)
     if arguments.ffmpeg_license is not None:
@@ -420,6 +435,7 @@ def build_app_main(
         generated_utc,
     )
     manifest["runtime"] = runtime_report
+    manifest["distribution"] = "store" if arguments.store_managed else "standalone"
     # PyInstaller rewrites Mach-O load paths and signatures, so packaged hashes
     # differ legitimately from the inputs. Record both identities explicitly.
     manifest["input_hashes"] = hashes
@@ -435,7 +451,8 @@ def build_app_main(
 
     if sys.platform == "darwin":
         try:
-            build_app_dialog_helper(output_path)
+            if not arguments.store_managed:
+                build_app_dialog_helper(output_path)
         except (BuildError, OSError, subprocess.SubprocessError) as error:
             print(f"Startup reporter build failed; refusing this build: {error}", file=sys.stderr)
             return 1

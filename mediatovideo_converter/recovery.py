@@ -27,6 +27,8 @@ from typing import Any, Mapping, Sequence
 from . import __version__
 
 APPLICATION_DIRECTORY_NAME = "MediatovideoConverter"
+from .distribution import distribution_store_managed
+
 RECOVERY_CACHE_DIRECTORY_NAME = "recovery-cache"
 RECOVERY_ARCHIVE_NAME = "mediatovideo-recovery.zip"
 RECOVERY_METADATA_NAME = "recovery.json"
@@ -780,6 +782,8 @@ def recovery_seed() -> dict[str, Any]:
     cache is kept, and the source application is only ever read.
     """
 
+    if distribution_store_managed():
+        return {"ok": False, "detail": "Reinstall this app through its store."}
     if not _recovery_is_frozen():
         return {
             "ok": False,
@@ -873,6 +877,8 @@ def _recovery_build_archive(target: Path, destination: Path) -> None:
 def recovery_can_offer(failure: object) -> bool:
     """Return True when this failure can be repaired from a valid local cache."""
 
+    if distribution_store_managed():
+        return False
     if not _recovery_is_frozen() or not _recovery_is_packaged_tools_failure(failure):
         return False
     valid, _detail, _metadata = _recovery_cache_status()
@@ -882,6 +888,8 @@ def recovery_can_offer(failure: object) -> bool:
 def recovery_start(*, relaunch: bool = True) -> dict[str, Any]:
     """Install the cached copy through a detached helper after verification."""
 
+    if distribution_store_managed():
+        return {"ok": False, "detail": "Reinstall this app through its store."}
     operation_id = _recovery_operation_id()
     result_path = _recovery_result_path(operation_id)
     if not _recovery_is_frozen():

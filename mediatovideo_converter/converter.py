@@ -11,9 +11,11 @@ import tempfile
 import threading
 import time
 from collections import deque
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Callable, Iterator, Sequence
 
+from .distribution import distribution_macos_store, distribution_store_managed
 from .error_messages import error_messages_format, error_messages_path
 from .models import (
     ConversionOptions,
@@ -39,7 +41,8 @@ _ENCODING_EVENT_MIN_FRACTION_STEP = 0.005
 # Tk requirements belong to the runtime module, not here.
 CONVERTER_BUNDLED_TOOLS_DIRNAME = "video_tools"
 CONVERTER_MINIMUM_FFMPEG_VERSION = (8, 1, 2)
-CONVERTER_REQUIRED_ENCODERS = ("libx264", "aac")
+_H264_SOFTWARE_ENCODER = "libx264"
+_H264_MAC_STORE_ENCODER = "h264_videotoolbox"
 CONVERTER_REQUIRED_DEMUXERS = ("concat",)
 _CONVERTER_TOOL_VERSION_PATTERN = re.compile(
     r"^(?P<tool>ffmpeg|ffprobe)\s+version\s+(?P<version>\S+)", re.IGNORECASE
@@ -114,7 +117,8 @@ def converter_find_tools(ffmpeg_directory: Path | None = None) -> tuple[str, str
     """
 
     executable_suffix = ".exe" if os.name == "nt" else ""
-    if ffmpeg_directory:
+    store_managed = distribution_store_managed()
+    if ffmpeg_directory and not store_managed:
         directory = ffmpeg_directory.expanduser().resolve()
         ffmpeg, ffprobe = _converter_require_tool_pair(directory, executable_suffix)
         if ffmpeg and ffprobe:
@@ -146,8 +150,9 @@ def converter_find_tools(ffmpeg_directory: Path | None = None) -> tuple[str, str
             error_messages_format(
                 "Checking packaged video tools",
                 "The packaged FFmpeg and FFprobe tools are missing or incomplete.",
-                "Install the application again from a fresh download, or select a "
-                "folder containing both executables in the app.",
+                ("Reinstall the application through its store." if store_managed else
+                 "Install the application again from a fresh download, or select a "
+                 "folder containing both executables in the app."),
                 error_messages_path(directory),
             )
         )
@@ -170,6 +175,8 @@ def converter_verify_tools(
     ffmpeg: str,
     ffprobe: str,
     runner: ToolRunner | None = None,
+    *,
+    macos_store: bool | None = None,
 ) -> dict[str, object]:
     """Reject an FFmpeg/FFprobe pair below 8.1.2 or missing a required feature.
 
@@ -179,6 +186,7 @@ def converter_verify_tools(
     supply canned tool output.
     """
 
+    macos_store = distribution_macos_store() if macos_store is None else macos_store
     required_version = CONVERTER_MINIMUM_FFMPEG_VERSION
     tool_runner = runner or _converter_default_tool_runner
     report: dict[str, object] = {
@@ -199,6 +207,12 @@ def converter_verify_tools(
                     f"{tool_name}: {tool_path}\n{banner or 'no version output'}",
                 )
             )
+        if macos_store and {"--enable-gpl", "--enable-nonfree"}.intersection(configuration.split()):
+            raise FFmpegCompatibilityError(_converter_tool_problem(
+                "Mac App Store packaging requires the non-GPL, redistributable FFmpeg build",
+                f"{tool_name} includes a GPL or nonfree build flag",
+                configuration,
+            ))
         report["tools"][tool_name] = {  # type: ignore[index]
             "version": _converter_version_text(version),
             "banner": banner,
@@ -206,7 +220,7 @@ def converter_verify_tools(
         }
 
     for flag, features in (
-        ("-encoders", CONVERTER_REQUIRED_ENCODERS),
+        ("-encoders", (_converter_h264_encoder(macos_store), "aac")),
         ("-demuxers", CONVERTER_REQUIRED_DEMUXERS),
     ):
         listing = _converter_tool_listing(tool_runner, ffmpeg, flag)
@@ -314,10 +328,18 @@ def converter_convert(
             last_validation_event_time = 0.0
             for file_index, media_file in enumerate(group.files, start=1):
                 _converter_check_cancel(cancel_event)
-                duration = _converter_probe_media(ffprobe, media_file)
+                try:
+                    duration = _converter_probe_media(ffprobe, media_file)
+                except OSError as error:
+                    if not distribution_macos_store():
+                        raise
+                    access_error = str(error)
+                    duration = None
+                else:
+                    access_error = ""
                 if duration is None:
                     skipped.append(media_file)
-                    _converter_emit(event, "file_skipped", path=media_file)
+                    _converter_emit(event, "file_skipped", path=media_file, reason=access_error)
                 else:
                     valid_files.append(media_file)
                     total_duration += duration
@@ -468,56 +490,82 @@ def converter_convert_mkv_to_mp4(
             _converter_explain_output_error(error, target)
         ) from error
 
-    command = [
-        ffmpeg,
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-y",
-        "-i",
-        str(source),
-        "-map",
-        "0:v:0?",
-        "-map",
-        "0:a:0?",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "medium",
-        "-crf",
-        "20",
-        "-pix_fmt",
-        "yuv420p",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "128k",
-        "-movflags",
-        "+faststart",
-    ]
-    _converter_emit(
-        event,
-        "single_started",
-        source=source,
-        target=target,
-        duration=duration,
-    )
     try:
-        _converter_execute_ffmpeg(
-            command,
-            target,
-            VideoFormat.MP4_H264,
-            duration,
-            event,
-            cancel_event,
-        )
+        with _converter_input_for_video_tool(source) as readable:
+            command = [
+                ffmpeg,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-i",
+                str(readable),
+                "-map",
+                "0:v:0?",
+                "-map",
+                "0:a:0?",
+                *converter_h264_arguments(),
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-movflags",
+                "+faststart",
+            ]
+            _converter_emit(
+                event,
+                "single_started",
+                source=source,
+                target=target,
+                duration=duration,
+            )
+            _converter_execute_ffmpeg(
+                command,
+                target,
+                VideoFormat.MP4_H264,
+                duration,
+                event,
+                cancel_event,
+            )
     except ConversionCancelled:
         return MkvConversionResult(output=None, cancelled=True)
     _converter_emit(event, "single_completed", source=source, target=target)
     return MkvConversionResult(output=target, cancelled=False)
 
 
+def _converter_h264_encoder(macos_store: bool) -> str:
+    """Choose the encoder supported by this package's media toolchain."""
+    return _H264_MAC_STORE_ENCODER if macos_store else _H264_SOFTWARE_ENCODER
+
+
+def converter_h264_arguments() -> list[str]:
+    """Choose quality settings appropriate to the selected H.264 encoder."""
+    macos_store = distribution_macos_store()
+    quality = ["-q:v", "65"] if macos_store else ["-preset", "medium", "-crf", "20"]
+    return ["-c:v", _converter_h264_encoder(macos_store), *quality]
+
+
+@contextmanager
+def _converter_input_for_video_tool(path: Path) -> Iterator[Path]:
+    """Make user-selected media available to the sandboxed child via private storage."""
+    if not distribution_macos_store():
+        yield path
+        return
+    with tempfile.TemporaryDirectory(prefix="mediatovideo-input-") as temporary:
+        staged = Path(temporary) / path.name
+        shutil.copyfile(path, staged)
+        yield staged
+
+
 def _converter_probe_media(ffprobe: str, media_file: Path) -> float | None:
+    """Probe the original file or its sandbox-readable copy."""
+    with _converter_input_for_video_tool(media_file) as readable:
+        return _converter_probe_readable_media(ffprobe, readable)
+
+
+def _converter_probe_readable_media(ffprobe: str, media_file: Path) -> float | None:
     """Return duration for a readable clip, using zero when duration is unknown."""
 
     command = [
@@ -561,7 +609,16 @@ def _converter_run_ffmpeg(
     """Run one FFmpeg concat job and atomically publish its completed output."""
 
     with tempfile.TemporaryDirectory(prefix="mediatovideo-") as temporary:
-        concat_path = Path(temporary) / "clips.ffconcat"
+        temporary_root = Path(temporary)
+        if distribution_macos_store():
+            staged_files = []
+            for index, original in enumerate(media_files):
+                _converter_check_cancel(cancel_event)
+                staged = temporary_root / f"{index}{original.suffix}"
+                shutil.copyfile(original, staged)
+                staged_files.append(staged)
+            media_files = staged_files
+        concat_path = temporary_root / "clips.ffconcat"
         concat_path.write_text(
             "ffconcat version 1.0\n"
             + "".join(
@@ -591,12 +648,7 @@ def _converter_run_ffmpeg(
                     "0:v:0?",
                     "-map",
                     "0:a:0?",
-                    "-c:v",
-                    "libx264",
-                    "-preset",
-                    "medium",
-                    "-crf",
-                    "20",
+                    *converter_h264_arguments(),
                     "-c:a",
                     "aac",
                     "-b:a",
@@ -625,6 +677,32 @@ def _converter_execute_ffmpeg(
 ) -> None:
     """Execute one FFmpeg command with progress, cancellation, and atomic output."""
 
+    if distribution_macos_store():
+        with tempfile.TemporaryDirectory(prefix="mediatovideo-output-") as temporary:
+            staged = Path(temporary) / target.name
+            _converter_encode(command, staged, video_format, total_duration, event, cancel_event)
+            # The parent owns access to the chosen output folder. Copy into it
+            # only after the child has closed a complete, seekable video.
+            with staged.open("rb") as source, target.open("xb") as destination:
+                try:
+                    shutil.copyfileobj(source, destination)
+                except BaseException:
+                    destination.close()
+                    target.unlink(missing_ok=True)
+                    raise
+        return
+    _converter_encode(command, target, video_format, total_duration, event, cancel_event)
+
+
+def _converter_encode(
+    command: list[str],
+    target: Path,
+    video_format: VideoFormat,
+    total_duration: float,
+    event: ConversionEvent | None,
+    cancel_event: threading.Event | None,
+) -> None:
+    """Run the child using only paths it is allowed to access."""
     partial_target = target.with_name(f".{target.stem}.partial{target.suffix}")
     full_command = [
         *command,

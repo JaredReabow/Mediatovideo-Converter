@@ -56,7 +56,10 @@ def _self_test_gui() -> dict[str, Any]:
 
 def _self_test_video() -> dict[str, Any]:
     """Encode a synthetic MKV, convert via the app API, and probe the output."""
-    from .converter import converter_convert, converter_convert_mkv_to_mp4, converter_find_tools, converter_verify_tools
+    from .converter import (
+        converter_convert, converter_convert_mkv_to_mp4, converter_find_tools,
+        converter_h264_arguments, converter_verify_tools,
+    )
     from .models import ConversionOptions, GroupingMode, NamingMode, OutputLayout, VideoFormat
     from .scanner import scanner_scan
 
@@ -65,7 +68,7 @@ def _self_test_video() -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix='mediatovideo-smoke-') as temporary:
         source = Path(temporary) / 'generated.mkv'
         output = Path(temporary) / 'converted.mp4'
-        _self_test_run([ffmpeg, '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=160x120:r=10', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100', '-t', '0.5', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', str(source)])
+        _self_test_run([ffmpeg, '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=160x120:r=10', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100', '-t', '0.5', *converter_h264_arguments(), '-pix_fmt', 'yuv420p', '-c:a', 'aac', str(source)])
         converter_convert_mkv_to_mp4(source, output)
         probe = json.loads(_self_test_run([ffprobe, '-v', 'error', '-show_streams', '-of', 'json', str(output)]))
         codecs = {stream['codec_name'] for stream in probe['streams']}

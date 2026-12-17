@@ -8,7 +8,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from mediatovideo_converter import converter
 from mediatovideo_converter.converter import (
     ConversionProcessError,
     FFmpegNotFoundError,
@@ -100,6 +102,34 @@ class ConverterPlanningTests(unittest.TestCase):
 
             with self.assertRaisesRegex(ConversionProcessError, "not an MKV"):
                 converter_convert_mkv_to_mp4(source, root / "output.mp4")
+
+    def test_mac_store_worker_uses_private_paths_for_media(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "camera.mkv"
+            target = root / "converted.mp4"
+            source.write_bytes(b"clip")
+
+            def encode(command, destination, *_):
+                staged_input = Path(command[command.index("-i") + 1])
+                self.assertNotEqual(staged_input, source)
+                self.assertEqual(staged_input.read_bytes(), b"clip")
+                self.assertNotEqual(destination.parent, target.parent)
+                self.assertIn("h264_videotoolbox", command)
+                destination.write_bytes(b"converted")
+
+            with (
+                patch.object(converter, "distribution_macos_store", return_value=True),
+                patch.object(converter, "converter_find_tools", return_value=("ffmpeg", "ffprobe")),
+                patch.object(converter, "_converter_verified_tools"),
+                patch.object(converter, "_converter_probe_readable_media", return_value=1.0),
+                patch.object(converter, "_converter_encode", side_effect=encode),
+            ):
+                result = converter_convert_mkv_to_mp4(source, target)
+
+            self.assertEqual(result.output, target.resolve())
+            self.assertEqual(target.read_bytes(), b"converted")
+            self.assertEqual(source.read_bytes(), b"clip")
 
     @unittest.skipIf(os.name == "nt", "POSIX fake executable smoke test")
     def test_conversion_pipeline_publishes_completed_output(self) -> None:

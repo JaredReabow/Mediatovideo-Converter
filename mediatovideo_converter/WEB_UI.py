@@ -24,6 +24,7 @@ from .converter import (
     converter_convert_mkv_to_mp4,
     converter_find_tools,
 )
+from .distribution import distribution_macos_store, distribution_store_managed
 from .error_messages import error_messages_format, error_messages_format_operation
 from .models import (
     ConversionOptions,
@@ -238,6 +239,10 @@ class MkvToMp4Dialog:
             return
         source = Path(selected)
         self._source.set(str(source))
+        if distribution_macos_store():
+            self._target.set("")
+            self._status.set("MKV selected. Choose where to save the MP4.")
+            return
         target = source.with_suffix(".mp4")
         if target.exists():
             target = source.with_name(f"{source.stem}-converted.mp4")
@@ -568,19 +573,21 @@ class MediaToVideoApp:
             text="Combine camera .media clips into usable MKV or MP4 videos.",
         ).grid(row=1, column=0, sticky="w", pady=(2, 12))
 
-        paths = ttk.LabelFrame(outer, text="Folders and FFmpeg", padding=10)
+        label = "Folders" if distribution_store_managed() else "Folders and FFmpeg"
+        paths = ttk.LabelFrame(outer, text=label, padding=10)
         paths.grid(row=2, column=0, sticky="ew")
         paths.columnconfigure(1, weight=1)
         self._add_path_row(paths, 0, "Source", self._source, self._choose_source)
         self._add_path_row(paths, 1, "Output", self._output, self._choose_output)
-        self._add_path_row(
-            paths,
-            2,
-            "FFmpeg bin",
-            self._ffmpeg_directory,
-            self._choose_ffmpeg,
-            optional=True,
-        )
+        if not distribution_store_managed():
+            self._add_path_row(
+                paths,
+                2,
+                "FFmpeg bin",
+                self._ffmpeg_directory,
+                self._choose_ffmpeg,
+                optional=True,
+            )
 
         options = ttk.LabelFrame(outer, text="Conversion options", padding=10)
         options.grid(row=3, column=0, sticky="ew", pady=(10, 0))
@@ -738,7 +745,7 @@ class MediaToVideoApp:
         if folder:
             self._source.set(folder)
             self._status.set("Source selected. Click Scan source to inspect it.")
-            if not self._output.get().strip():
+            if not self._output.get().strip() and not distribution_macos_store():
                 self._output.set(str(Path(folder).parent / "Converted Videos"))
         else:
             self._status.set("Source selection cancelled; no folder changed.")
