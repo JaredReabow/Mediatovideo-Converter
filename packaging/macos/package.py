@@ -79,6 +79,7 @@ def macos_package(args: argparse.Namespace) -> None:
             CFBundleShortVersionString=manifest["application"]["version"],
             CFBundleVersion=args.build,
             LSApplicationCategoryType="public.app-category.video",
+            LSMinimumSystemVersion="13.0",
         )
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
 
@@ -104,7 +105,7 @@ def macos_package(args: argparse.Namespace) -> None:
         for name in ("ffmpeg", "ffprobe"):
             tool = tools / name
             embedded = plistlib.loads(macos_run(
-                "/usr/bin/codesign", "-d", "--entitlements", "-", tool, capture=True
+                "/usr/bin/codesign", "-d", "--xml", "--entitlements", "-", tool, capture=True
             ))
             if embedded != {"com.apple.security.app-sandbox": True, "com.apple.security.inherit": True}:
                 raise ValueError(f"Unexpected sandbox entitlements on {name}.")

@@ -20,6 +20,9 @@ def test_harness_main() -> int:
     suite = unittest.TestSuite()
     test_directories = [root / 'tests', *sorted((root / 'packaging').glob('*/tests'))]
     for directory in test_directories:
+        # Windows cannot exercise the Linux installer or POSIX file modes.
+        if sys.platform == "win32" and directory.parent.name == "linux":
+            continue
         suite.addTests(unittest.TestLoader().discover(str(directory)))
     success = unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful()
     if args.integration:
