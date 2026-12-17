@@ -1,0 +1,283 @@
+name: Windows Store candidate
+
+# Manual qualification only. This workflow produces an unsigned MSIX candidate;
+# it does not publish a GitHub release or submit anything to Partner Center.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - codex/windows-store-candidate-0.4.3
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-store-candidate-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.14.8"
+  PYINSTALLER_VERSION: "6.22.3"
+  FFMPEG_VERSION: "8.1.2"
+  FFMPEG_SHA256: "B8CDEFAB5F50590A076C27C2B56B0294A0E6154FADED28BA1BA05EBC4F801F57"
+  IDENTITY_NAME: "ReabowRotors.MediatovideoConverter"
+  PUBLISHER: "CN=ABA4061C-CC3C-4DD8-830A-ECE6298C8CFB"
+  PUBLISHER_DISPLAY_NAME: "ReabowRotors"
+  BUNDLE: "dist/Mediatovideo Converter"
+  MSIX_OUT: "packaging/windows/out/ReabowRotors.MediatovideoConverter_0.4.3_x64.msix"
+  MSIX_ENCRYPTED: "packaging/windows/out/ReabowRotors.MediatovideoConverter_0.4.3_x64.msix.7z"
+
+jobs:
+  native-x64-package:
+    name: Native x64 build and unsigned MSIX
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Require encrypted artifact transport
+        shell: pwsh
+        env:
+          ARTIFACT_PASSWORD: ${{ secrets.WINDOWS_STORE_CANDIDATE_0_4_3_ARTIFACT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ([string]::IsNullOrWhiteSpace($env:ARTIFACT_PASSWORD) -or $env:ARTIFACT_PASSWORD.Length -lt 24) {
+            throw "Set WINDOWS_STORE_CANDIDATE_0_4_3_ARTIFACT_PASSWORD to at least 24 characters before launch"
+          }
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install pinned FFmpeg and provider licence
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $archive = Join-Path $env:RUNNER_TEMP "ffmpeg-$env:FFMPEG_VERSION.zip"
+          Invoke-WebRequest "https://github.com/GyanD/codexffmpeg/releases/download/$env:FFMPEG_VERSION/ffmpeg-$env:FFMPEG_VERSION-full_build.zip" -OutFile $archive
+          $actual = (Get-FileHash $archive -Algorithm SHA256).Hash
+          if ($actual -ne $env:FFMPEG_SHA256) { throw "FFmpeg archive checksum mismatch: $actual" }
+          Expand-Archive $archive -DestinationPath .ci-tools
+          $ffmpegRoot = (Resolve-Path ".ci-tools/ffmpeg-$env:FFMPEG_VERSION-full_build").Path
+          "FFMPEG_BIN=$ffmpegRoot/bin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "FFMPEG_LICENSE=$ffmpegRoot/LICENSE" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install pinned PyInstaller
+        run: python -m pip install --upgrade pip "pyinstaller==${{ env.PYINSTALLER_VERSION }}"
+
+      - name: Run the regression suite
+        run: python scripts/test_harness.py
+
+      - name: Exercise the Windows launcher
+        shell: pwsh
+        run: ./scripts/test_windows_launcher.ps1
+
+      - name: Build the store-managed native x64 bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:PROCESSOR_ARCHITECTURE -ne "AMD64") { throw "Expected an AMD64 runner, got $env:PROCESSOR_ARCHITECTURE" }
+          python scripts/build_app.py --store-managed --ffmpeg-bin $env:FFMPEG_BIN --ffmpeg-license $env:FFMPEG_LICENSE --output-dir dist
+          if (!(Test-Path (Join-Path $env:BUNDLE "_internal/STORE-MANAGED"))) { throw "STORE-MANAGED marker missing" }
+          foreach ($relative in @("_internal/video_tools/ffmpeg.exe", "_internal/video_tools/ffprobe.exe")) {
+            if (!(Test-Path (Join-Path $env:BUNDLE $relative))) { throw "$relative missing from bundle" }
+          }
+
+      - name: Verify the payload is native AMD64 PE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          @'
+          import pathlib, struct
+          root = pathlib.Path("dist/Mediatovideo Converter")
+          paths = [
+              root / "Mediatovideo Converter.exe",
+              root / "_internal/video_tools/ffmpeg.exe",
+              root / "_internal/video_tools/ffprobe.exe",
+          ]
+          for path in paths:
+              data = path.read_bytes()
+              if data[:2] != b"MZ":
+                  raise SystemExit(f"not MZ: {path}")
+              offset = struct.unpack_from("<I", data, 0x3C)[0]
+              if data[offset:offset + 4] != b"PE\0\0":
+                  raise SystemExit(f"not PE: {path}")
+              machine = struct.unpack_from("<H", data, offset + 4)[0]
+              if machine != 0x8664:
+                  raise SystemExit(f"not AMD64 (0x{machine:04x}): {path}")
+              print(f"AMD64: {path}")
+          '@ | python -
+
+      - name: Run the frozen self-test with PATH cleared
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $report = Join-Path $env:RUNNER_TEMP "selftest.json"
+          $savedPath = $env:PATH
+          try {
+            $env:PATH = ""
+            & (Join-Path $env:BUNDLE "Mediatovideo Converter.exe") --self-test --self-test-report $report
+            if ($LASTEXITCODE -ne 0) { throw "Frozen self-test exited $LASTEXITCODE" }
+          } finally {
+            $env:PATH = $savedPath
+          }
+          $data = Get-Content $report -Raw | ConvertFrom-Json
+          if (!$data.ok -or !$data.frozen) { throw "Frozen self-test did not pass" }
+          if ($data.path) { throw "Self-test saw an inherited PATH: $($data.path)" }
+          if ($data.python -notmatch "AMD64") { throw "Self-test did not run as an AMD64 process: $($data.python)" }
+
+      - name: Stage and pack with Microsoft MakeAppx
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python packaging/windows/build_msix.py build `
+            --input $env:BUNDLE `
+            --output $env:MSIX_OUT `
+            --identity-name $env:IDENTITY_NAME `
+            --publisher $env:PUBLISHER `
+            --publisher-display-name $env:PUBLISHER_DISPLAY_NAME `
+            --architecture x64 `
+            --overwrite
+          if ($LASTEXITCODE -ne 0) { throw "MSIX staging or MakeAppx pack failed" }
+          if (!(Test-Path $env:MSIX_OUT)) { throw "MakeAppx did not produce $env:MSIX_OUT" }
+          $makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" | Sort-Object FullName | Select-Object -Last 1
+          if (!$makeappx) { throw "makeappx.exe was not found in the Windows SDK" }
+          & $makeappx.FullName validate /p $env:MSIX_OUT
+          if ($LASTEXITCODE -ne 0) { throw "MakeAppx validation failed" }
+          $hash = (Get-FileHash $env:MSIX_OUT -Algorithm SHA256).Hash
+          "$hash  $(Split-Path $env:MSIX_OUT -Leaf)" | Set-Content -Path "packaging/windows/out/SHA256SUMS.txt" -Encoding ascii
+          "MSIX_SHA256=$hash" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Encrypt the MSIX for transient artifact transport
+        shell: pwsh
+        env:
+          ARTIFACT_PASSWORD: ${{ secrets.WINDOWS_STORE_CANDIDATE_0_4_3_ARTIFACT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          Remove-Item $env:MSIX_ENCRYPTED -Force -ErrorAction SilentlyContinue
+          & 7z.exe a -t7z -mx=0 -mhe=on "-p$env:ARTIFACT_PASSWORD" $env:MSIX_ENCRYPTED $env:MSIX_OUT
+          if ($LASTEXITCODE -ne 0) { throw "7-Zip encryption failed" }
+
+      - name: Upload encrypted candidate for scan and retrieval
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-msix-encrypted
+          path: |
+            packaging/windows/out/*.msix.7z
+            packaging/windows/out/SHA256SUMS.txt
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Record candidate metadata
+        shell: pwsh
+        run: |
+          @"
+          ### Windows Store candidate
+          - Store ID: `9NF5WRHR0T4L`
+          - Identity: `$env:IDENTITY_NAME`
+          - Publisher: `$env:PUBLISHER`
+          - Publisher display name: `$env:PUBLISHER_DISPLAY_NAME`
+          - MSIX SHA-256: `$env:MSIX_SHA256`
+          - Artifact retention: 1 day, encrypted with repository secret
+          "@ | Add-Content $env:GITHUB_STEP_SUMMARY
+
+  defender-scan-arm64:
+    name: Defender scan of encrypted x64 MSIX
+    needs: native-x64-package
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64-msix-encrypted
+          path: artifact
+
+      - name: Decrypt and verify the x64 MSIX
+        shell: pwsh
+        env:
+          ARTIFACT_PASSWORD: ${{ secrets.WINDOWS_STORE_CANDIDATE_0_4_3_ARTIFACT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:PROCESSOR_ARCHITECTURE -notmatch "ARM64") { throw "Expected the Defender-enabled ARM64 runner; got $env:PROCESSOR_ARCHITECTURE" }
+          & 7z.exe x -y "-p$env:ARTIFACT_PASSWORD" "artifact/ReabowRotors.MediatovideoConverter_0.4.3_x64.msix.7z" "-oartifact"
+          if ($LASTEXITCODE -ne 0) { throw "MSIX decryption failed" }
+          $msix = (Resolve-Path "artifact/ReabowRotors.MediatovideoConverter_0.4.3_x64.msix").Path
+          $expected = ((Get-Content "artifact/SHA256SUMS.txt") -split '\s+')[0]
+          $actual = (Get-FileHash $msix -Algorithm SHA256).Hash
+          if ($actual -ne $expected) { throw "MSIX checksum mismatch after transfer" }
+          "MSIX_PATH=$msix" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Inspect package structure and manifest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          @'
+          import os, sys
+          sys.path.insert(0, "packaging/windows")
+          import build_msix
+          identity = build_msix.Identity(
+              identity_name=os.environ["IDENTITY_NAME"],
+              publisher=os.environ["PUBLISHER"],
+              publisher_display_name=os.environ["PUBLISHER_DISPLAY_NAME"],
+              display_name="Mediatovideo Converter",
+              description="Convert camera .media clips into videos.",
+              version="0.4.3.0",
+              architecture="x64",
+              language="en-us",
+              min_version="10.0.17763.0",
+              max_version_tested="10.0.22000.0",
+          )
+          report = build_msix.inspect_package(build_msix.Path(os.environ["MSIX_PATH"]), identity)
+          print(report)
+          '@ | python -
+
+      - name: Activate and verify Microsoft Defender
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $service = Get-Service -Name WinDefend -ErrorAction Stop
+          if ($service.Status -ne "Running") { Start-Service -Name WinDefend }
+          Set-MpPreference `
+            -DisableArchiveScanning $false `
+            -DisableAutoExclusions $false `
+            -DisableBehaviorMonitoring $false `
+            -DisableIOAVProtection $false `
+            -DisableRealtimeMonitoring $false `
+            -DisableScriptScanning $false `
+            -MAPSReporting 2 `
+            -PUAProtection 2 `
+            -SubmitSamplesConsent 1 `
+            -ScanAvgCPULoadFactor 50
+          Set-MpPreference -ExclusionPath @() -ExclusionProcess @() -ExclusionExtension @()
+          $status = Get-MpComputerStatus
+          if (!$status.AMServiceEnabled -or !$status.AntivirusEnabled) { throw "Defender is not active: $($status | Out-String)" }
+          Update-MpSignature -ErrorAction Stop
+          $status = Get-MpComputerStatus
+          if (!$status.AMServiceEnabled -or !$status.AntivirusEnabled) { throw "Defender became inactive after signature update" }
+          $workspace = (Resolve-Path ".").Path
+          foreach ($exclusion in @((Get-MpPreference).ExclusionPath)) {
+            if ($exclusion -and $workspace.StartsWith($exclusion, [StringComparison]::OrdinalIgnoreCase)) {
+              throw "Defender exclusion still covers the workspace: $exclusion"
+            }
+          }
+          $status | Select-Object AMServiceEnabled,AntivirusEnabled,RealTimeProtectionEnabled,AntivirusSignatureVersion | Format-List
+
+      - name: Scan the unsigned MSIX with Microsoft Defender
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $before = @(Get-MpThreatDetection -ErrorAction SilentlyContinue | Select-Object -ExpandProperty ThreatID)
+          Start-MpScan -ScanType CustomScan -ScanPath $env:MSIX_PATH -ErrorAction Stop
+          $new = @(Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { $_.ThreatID -notin $before })
+          if ($new) { $new | Format-List; throw "Microsoft Defender reported a new threat in the MSIX" }
+          "Defender custom scan passed: $env:MSIX_PATH"
