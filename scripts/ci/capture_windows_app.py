@@ -15,6 +15,7 @@ import struct
 import subprocess
 import sys
 import time
+import traceback
 import zlib
 from ctypes import wintypes
 from pathlib import Path
@@ -250,6 +251,8 @@ def capture(executable: Path, output: Path, width: int, height: int, timeout: fl
     gdi32.CreateCompatibleBitmap.restype = wintypes.HBITMAP
     gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
     gdi32.SelectObject.restype = wintypes.HGDIOBJ
+    gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+    gdi32.DeleteDC.argtypes = [wintypes.HDC]
     gdi32.GetDIBits.argtypes = [
         wintypes.HDC, wintypes.HBITMAP, wintypes.UINT, wintypes.UINT,
         ctypes.c_void_p, ctypes.POINTER(BITMAPINFO), wintypes.UINT,
@@ -308,6 +311,7 @@ def main() -> int:
     try:
         capture(arguments.executable.resolve(), arguments.output.resolve(), arguments.width, arguments.height, arguments.timeout)
     except Exception as error:
+        traceback.print_exc()
         print(f"SCREENSHOT_BLOCKER={type(error).__name__}: {error}", file=sys.stderr)
         return 1
     return 0
