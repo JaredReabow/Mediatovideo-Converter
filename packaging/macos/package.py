@@ -114,9 +114,12 @@ def macos_package(args: argparse.Namespace) -> None:
         (contents / "Resources/BUILD-MANIFEST.json").write_text(
             json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
-        attributes = macos_run("/usr/bin/xattr", "-r", bundle, capture=True)
+        # Apple rejects quarantine metadata copied from downloaded inputs.
+        attributes = macos_run("/usr/bin/xattr", "-rs", bundle, capture=True)
         if b"com.apple.quarantine" in attributes:
-            raise ValueError("Quarantine metadata is present in the package staging copy.")
+            macos_run("/usr/bin/xattr", "-drs", "com.apple.quarantine", bundle)
+        if b"com.apple.quarantine" in macos_run("/usr/bin/xattr", "-rs", bundle, capture=True):
+            raise ValueError("Could not clear quarantine metadata from the package staging copy.")
         macos_sign(bundle, args.app_identity, app_entitlements)
         macos_run("/usr/bin/codesign", "--verify", "--strict", "--deep", bundle)
         macos_run("/usr/bin/productbuild", "--component", bundle, "/Applications",
