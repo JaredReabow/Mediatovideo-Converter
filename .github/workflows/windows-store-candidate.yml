@@ -143,13 +143,39 @@ jobs:
             --publisher $env:PUBLISHER `
             --publisher-display-name $env:PUBLISHER_DISPLAY_NAME `
             --architecture x64 `
+            --stage-only `
             --overwrite
-          if ($LASTEXITCODE -ne 0) { throw "MSIX staging or MakeAppx pack failed" }
-          if (!(Test-Path $env:MSIX_OUT)) { throw "MakeAppx did not produce $env:MSIX_OUT" }
+          if ($LASTEXITCODE -ne 0) { throw "MSIX staging failed" }
+          $staging = [IO.Path]::ChangeExtension($env:MSIX_OUT, '.staging')
+          if (!(Test-Path $staging)) { throw "Staging folder missing: $staging" }
           $makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" | Sort-Object FullName | Select-Object -Last 1
           if (!$makeappx) { throw "makeappx.exe was not found in the Windows SDK" }
+          & $makeappx.FullName pack /d $staging /p $env:MSIX_OUT /h SHA256 /o
+          if ($LASTEXITCODE -ne 0) { throw "MakeAppx pack failed" }
+          if (!(Test-Path $env:MSIX_OUT)) { throw "MakeAppx did not produce $env:MSIX_OUT" }
           & $makeappx.FullName validate /p $env:MSIX_OUT
           if ($LASTEXITCODE -ne 0) { throw "MakeAppx validation failed" }
+          @'
+          import os, zipfile
+          from pathlib import Path
+          package = Path(os.environ["MSIX_OUT"])
+          with zipfile.ZipFile(package) as archive:
+              names = {name.replace("\\", "/").lstrip("/") for name in archive.namelist()}
+              print("Package entries:", len(names))
+              print("Root entries:", sorted(name for name in names if "/" not in name))
+              required = {
+                  "AppxManifest.xml",
+                  "Mediatovideo Converter.exe",
+                  "_internal/STORE-MANAGED",
+                  "_internal/video_tools/ffmpeg.exe",
+                  "_internal/video_tools/ffprobe.exe",
+              }
+              missing = required - names
+              if missing:
+                  raise SystemExit("MakeAppx payload is missing: " + ", ".join(sorted(missing)))
+              if "AppxSignature.p7x" in names:
+                  raise SystemExit("Candidate unexpectedly contains AppxSignature.p7x")
+          '@ | python -
           $hash = (Get-FileHash $env:MSIX_OUT -Algorithm SHA256).Hash
           "$hash  $(Split-Path $env:MSIX_OUT -Leaf)" | Set-Content -Path "packaging/windows/out/SHA256SUMS.txt" -Encoding ascii
           "MSIX_SHA256=$hash" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
@@ -226,24 +252,53 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           @'
-          import os, sys
-          sys.path.insert(0, "packaging/windows")
-          import build_msix
-          identity = build_msix.Identity(
-              identity_name=os.environ["IDENTITY_NAME"],
-              publisher=os.environ["PUBLISHER"],
-              publisher_display_name=os.environ["PUBLISHER_DISPLAY_NAME"],
-              display_name="Mediatovideo Converter",
-              description="Convert camera .media clips into videos.",
-              version="0.4.3.0",
-              architecture="x64",
-              language="en-us",
-              min_version="10.0.17763.0",
-              max_version_tested="10.0.22000.0",
-          )
-          report = build_msix.inspect_package(build_msix.Path(os.environ["MSIX_PATH"]), identity)
-          print(report)
+          import os, zipfile
+          from xml.etree import ElementTree
+
+          package = os.environ["MSIX_PATH"]
+          with zipfile.ZipFile(package) as archive:
+              names = {name.replace("\\", "/").lstrip("/") for name in archive.namelist()}
+              required = {
+                  "AppxManifest.xml",
+                  "Mediatovideo Converter.exe",
+                  "_internal/STORE-MANAGED",
+                  "_internal/video_tools/ffmpeg.exe",
+                  "_internal/video_tools/ffprobe.exe",
+              }
+              missing = required - names
+              if missing:
+                  raise SystemExit("MSIX payload is missing: " + ", ".join(sorted(missing)))
+              if "AppxSignature.p7x" in names:
+                  raise SystemExit("Candidate unexpectedly contains AppxSignature.p7x")
+              manifest = ElementTree.fromstring(archive.read("AppxManifest.xml"))
+
+          ns = {"appx": "http://schemas.microsoft.com/appx/manifest/foundation/windows10"}
+          identity = manifest.find("appx:Identity", ns)
+          if identity is None:
+              raise SystemExit("AppxManifest.xml has no Identity element")
+          expected = {
+              "Name": os.environ["IDENTITY_NAME"],
+              "Publisher": os.environ["PUBLISHER"],
+              "Version": "0.4.3.0",
+              "ProcessorArchitecture": "x64",
+          }
+          for attribute, value in expected.items():
+              if identity.get(attribute) != value:
+                  raise SystemExit(f"Manifest {attribute} mismatch: {identity.get(attribute)!r} != {value!r}")
+          print(f"Package verified: {len(names)} entries, {identity.attrib}")
           '@ | python -
+
+      - name: Validate the transferred MSIX with MakeAppx
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\arm64\makeappx.exe" -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1
+          if (!$makeappx) {
+            $makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" | Sort-Object FullName | Select-Object -Last 1
+          }
+          if (!$makeappx) { throw "makeappx.exe was not found in the Windows SDK" }
+          & $makeappx.FullName validate /p $env:MSIX_PATH
+          if ($LASTEXITCODE -ne 0) { throw "MakeAppx validation failed after transfer" }
 
       - name: Activate and verify Microsoft Defender
         shell: pwsh
