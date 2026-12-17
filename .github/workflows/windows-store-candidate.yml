@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: windows-store-candidate-${{ github.ref }}
@@ -32,6 +33,10 @@ jobs:
     name: Native x64 build and unsigned MSIX
     runs-on: windows-latest
     timeout-minutes: 60
+    # A commit message containing [scan-only] reuses the newest unexpired
+    # encrypted artifact from this branch so an unchanged native build is not
+    # rebuilt (a rebuild would change the MSIX hash).
+    if: ${{ !contains(github.event.head_commit.message, '[scan-only]') }}
     steps:
       - name: Require encrypted artifact transport
         shell: pwsh
@@ -217,6 +222,8 @@ jobs:
   defender-scan-arm64:
     name: Defender scan of encrypted x64 MSIX
     needs: native-x64-package
+    # Run after a real package build, or when [scan-only] intentionally skipped it.
+    if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.native-x64-package.result) }}
     runs-on: windows-11-arm
     timeout-minutes: 20
     steps:
@@ -225,6 +232,8 @@ jobs:
           persist-credentials: false
 
       - uses: actions/download-artifact@v4
+        id: same-run-artifact
+        continue-on-error: true
         with:
           name: windows-x64-msix-encrypted
           path: artifact
@@ -236,9 +245,22 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           if ($env:PROCESSOR_ARCHITECTURE -notmatch "ARM64") { throw "Expected the Defender-enabled ARM64 runner; got $env:PROCESSOR_ARCHITECTURE" }
+          $archive = "artifact/ReabowRotors.MediatovideoConverter_0.4.3_x64.msix.7z"
+          if (!(Test-Path $archive)) {
+            # Scan-only run: fall back to the newest unexpired artifact on this branch.
+            New-Item -ItemType Directory -Force -Path artifact | Out-Null
+            $id = gh api "repos/${{ github.repository }}/actions/artifacts?name=windows-x64-msix-encrypted&per_page=30" `
+              --jq '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | reverse | .[0].id'
+            if (!$id -or $id -eq "null") { throw "No unexpired encrypted artifact was available" }
+            gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > artifact/prior.zip
+            Expand-Archive artifact/prior.zip -DestinationPath artifact -Force
+          }
           & 7z.exe x -y "-p$env:ARTIFACT_PASSWORD" "artifact/ReabowRotors.MediatovideoConverter_0.4.3_x64.msix.7z" "-oartifact"
           if ($LASTEXITCODE -ne 0) { throw "MSIX decryption failed" }
-          $msix = (Resolve-Path "artifact/ReabowRotors.MediatovideoConverter_0.4.3_x64.msix").Path
+          # 7-Zip preserves the archived relative path, so locate the extracted file.
+          $found = Get-ChildItem -Path artifact -Recurse -Filter "ReabowRotors.MediatovideoConverter_0.4.3_x64.msix" | Select-Object -First 1
+          if (!$found) { throw "The decrypted MSIX was not found under artifact/" }
+          $msix = $found.FullName
           $expected = ((Get-Content "artifact/SHA256SUMS.txt") -split '\s+')[0]
           $actual = (Get-FileHash $msix -Algorithm SHA256).Hash
           if ($actual -ne $expected) { throw "MSIX checksum mismatch after transfer" }
