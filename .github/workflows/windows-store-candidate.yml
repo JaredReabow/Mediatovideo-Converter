@@ -19,8 +19,12 @@ concurrency:
 env:
   PYTHON_VERSION: "3.14.8"
   PYINSTALLER_VERSION: "6.22.3"
-  FFMPEG_VERSION: "8.1.2"
-  FFMPEG_SHA256: "B8CDEFAB5F50590A076C27C2B56B0294A0E6154FADED28BA1BA05EBC4F801F57"
+  # Source-complete static pair built from pinned sources; see
+  # build/windows-ffmpeg-source (ffmpeg 8.1.4 + x264 0.164.3108, GPLv2+).
+  FFMPEG_RELEASE_TAG: "windows-ffmpeg-8.1.4-static"
+  FFMPEG_ASSET: "windows-x64-ffmpeg-8.1.4-static.zip"
+  FFMPEG_EXE_SHA256: "9E1869E107D6DE22385350850D30A5E093D54FB20F269F610B9772660CF70111"
+  FFPROBE_EXE_SHA256: "16ABD7316496AF1DED768D4CC1347ACF9AD711A6F1BFF32EC749285369E8EF92"
   IDENTITY_NAME: "ReabowRotors.MediatovideoConverter"
   PUBLISHER: "CN=ABA4061C-CC3C-4DD8-830A-ECE6298C8CFB"
   PUBLISHER_DISPLAY_NAME: "ReabowRotors"
@@ -54,16 +58,22 @@ jobs:
 
       - name: Install pinned FFmpeg and provider licence
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = "Stop"
-          $archive = Join-Path $env:RUNNER_TEMP "ffmpeg-$env:FFMPEG_VERSION.zip"
-          Invoke-WebRequest "https://github.com/GyanD/codexffmpeg/releases/download/$env:FFMPEG_VERSION/ffmpeg-$env:FFMPEG_VERSION-full_build.zip" -OutFile $archive
-          $actual = (Get-FileHash $archive -Algorithm SHA256).Hash
-          if ($actual -ne $env:FFMPEG_SHA256) { throw "FFmpeg archive checksum mismatch: $actual" }
-          Expand-Archive $archive -DestinationPath .ci-tools
-          $ffmpegRoot = (Resolve-Path ".ci-tools/ffmpeg-$env:FFMPEG_VERSION-full_build").Path
-          "FFMPEG_BIN=$ffmpegRoot/bin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "FFMPEG_LICENSE=$ffmpegRoot/LICENSE" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          gh release download $env:FFMPEG_RELEASE_TAG --pattern $env:FFMPEG_ASSET --dir $env:RUNNER_TEMP --clobber
+          $archive = Join-Path $env:RUNNER_TEMP $env:FFMPEG_ASSET
+          if (!(Test-Path $archive)) { throw "FFmpeg transport asset was not downloaded" }
+          Expand-Archive $archive -DestinationPath .ci-tools/video_tools
+          $tools = (Resolve-Path ".ci-tools/video_tools").Path
+          $expected = @{ "ffmpeg.exe" = $env:FFMPEG_EXE_SHA256; "ffprobe.exe" = $env:FFPROBE_EXE_SHA256 }
+          foreach ($name in $expected.Keys) {
+            $actual = (Get-FileHash (Join-Path $tools $name) -Algorithm SHA256).Hash
+            if ($actual -ne $expected[$name]) { throw "$name checksum mismatch: $actual" }
+          }
+          "FFMPEG_BIN=$tools" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "FFMPEG_LICENSE=$tools/LICENSE.txt" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - uses: actions/setup-python@v5
         with:
@@ -92,6 +102,26 @@ jobs:
           foreach ($relative in @("_internal/video_tools/ffmpeg.exe", "_internal/video_tools/ffprobe.exe")) {
             if (!(Test-Path (Join-Path $env:BUNDLE $relative))) { throw "$relative missing from bundle" }
           }
+
+      - name: Verify bundled tools produce the self-test fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $license = Get-ChildItem -Path $env:BUNDLE -Recurse -Filter "FFMPEG-LICENSE.txt" | Select-Object -First 1
+          if (!$license) { throw "FFMPEG-LICENSE.txt is missing from the bundle" }
+          $licenseText = Get-Content $license.FullName -Raw
+          foreach ($needle in @("GNU General Public License", "libx264", "https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz")) {
+            if ($licenseText -notmatch [regex]::Escape($needle)) { throw "Bundled licence text is missing: $needle" }
+          }
+          $fixture = Join-Path $env:RUNNER_TEMP "fixture.mkv"
+          & "$env:BUNDLE\_internal\video_tools\ffmpeg.exe" -hide_banner -loglevel error `
+            -f lavfi -i "color=c=blue:s=160x120:r=10" `
+            -f lavfi -i "sine=frequency=440:sample_rate=44100" `
+            -t 0.5 -c:v libx264 -preset medium -crf 20 -pix_fmt yuv420p -c:a aac $fixture
+          if ($LASTEXITCODE -ne 0) { throw "Bundled FFmpeg cannot generate the self-test fixture" }
+          if ((Get-Item $fixture).Length -le 0) { throw "The self-test fixture came out empty" }
+          & "$env:BUNDLE\_internal\video_tools\ffprobe.exe" -v error -show_entries stream=codec_name -of csv=p=0 $fixture
+          if ($LASTEXITCODE -ne 0) { throw "Bundled ffprobe cannot read the fixture" }
 
       - name: Verify the payload is native AMD64 PE
         shell: pwsh
