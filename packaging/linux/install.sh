@@ -60,18 +60,41 @@ case "$PREFIX" in
     *) PREFIX="$HOME/$PREFIX" ;;
 esac
 
+# Reject control characters and traversal before combining staging and target
+# paths. A staged launcher must refer to the final prefix, never DESTDIR.
+if [ -n "$DESTDIR" ]; then
+    DATA_HOME="${XDG_DATA_HOME:-$PREFIX/share}"
+else
+    DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+fi
+for directory in "$PREFIX" "$DATA_HOME" "${DESTDIR:-/}"; do
+    case "$directory/" in
+        *[[:cntrl:]]*|*/../*|*/./*) fail "unsafe installation path: $directory" ;;
+        /*) ;;
+        *) fail "use an absolute path: $directory" ;;
+    esac
+done
+
 APP_DIR="$DESTDIR$PREFIX/share/mediatovideo-converter"
 BIN_DIR="$DESTDIR$PREFIX/bin"
-DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 DATA_DIR="$DESTDIR$DATA_HOME"
 APPLICATIONS_DIR="$DATA_DIR/applications"
 ICON_FILE="$DATA_DIR/icons/hicolor/scalable/apps/$APPLICATION_ID.svg"
 METAINFO_FILE="$DATA_DIR/metainfo/$APPLICATION_ID.metainfo.xml"
 DESKTOP_FILE="$APPLICATIONS_DIR/$APPLICATION_ID.desktop"
-EXECUTABLE="$APP_DIR/$APPLICATION_NAME"
 WRAPPER="$BIN_DIR/$WRAPPER_NAME"
+EXECUTABLE="$PREFIX/share/mediatovideo-converter/$APPLICATION_NAME"
+ICON_SOURCE="$SCRIPT_DIR/share/icons/hicolor/scalable/apps/$APPLICATION_ID.svg"
+METAINFO_SOURCE="$SCRIPT_DIR/share/metainfo/$APPLICATION_ID.metainfo.xml"
+LAUNCHERS=("$WRAPPER" "$DESKTOP_FILE" "$ICON_FILE" "$METAINFO_FILE")
+
+# Inside double quotes the shell only treats these four characters specially.
+# Desktop Entry adds a separate backslash unescape pass and percent field codes.
+SHELL_PATH=$(printf '%s' "$EXECUTABLE" | sed 's/["\\$`]/\\&/g')
+DESKTOP_PATH=$(printf '%s' "$SHELL_PATH" | sed 's/\\/\\\\/g; s/%/%%/g')
 
 refresh_caches() {
+    [ -z "$DESTDIR" ] || return 0
     if command -v update-desktop-database >/dev/null 2>&1; then
         update-desktop-database "$APPLICATIONS_DIR" >/dev/null 2>&1 || true
     fi
@@ -80,52 +103,101 @@ refresh_caches() {
     fi
 }
 
-if [ "$UNINSTALL" -eq 1 ]; then
-    if [ ! -d "$APP_DIR" ]; then
-        printf '%s is not installed in %s\n' "$APPLICATION_NAME" "$APP_DIR"
-        exit 0
-    fi
-    if [ ! -f "$APP_DIR/$INSTALL_MARKER" ]; then
-        fail "refusing to remove $APP_DIR without the installer marker"
-    fi
-    rm -rf "$APP_DIR"
-    if [ -f "$WRAPPER" ] && grep -qF "$APP_DIR" "$WRAPPER"; then
-        rm -f "$WRAPPER"
-    fi
-    rm -f "$DESKTOP_FILE" "$ICON_FILE" "$METAINFO_FILE"
-    refresh_caches
-    printf 'Removed %s %s from %s\n' "$APPLICATION_NAME" "$PACKAGE_VERSION" "$APP_DIR"
+# Avoid writing through a symlink placed in a package-owned subdirectory.
+# The caller's HOME may itself be a link, as on some shared Linux systems.
+check_destination() {
+    local path="$1"
+    while [ "$path" != "$HOME" ] && [ -n "$path" ]; do
+        [ ! -L "$path" ] || fail "refusing to follow symbolic link: $path"
+        path="${path%/*}"
+    done
+}
+
+check_destination "$APP_DIR"
+for file in "${LAUNCHERS[@]}"; do
+    check_destination "$file"
+done
+if [ -e "$APP_DIR" ]; then
+    marker="$APP_DIR/$INSTALL_MARKER"
+    [ -f "$marker" ] && [ ! -L "$marker" ] && [ "$(cat "$marker")" = store-managed ] ||
+        fail "refusing to replace or remove $APP_DIR without the installer marker"
+elif [ "$UNINSTALL" -eq 1 ]; then
+    printf '%s is not installed in %s\n' "$APPLICATION_NAME" "$APP_DIR"
     exit 0
 fi
 
-[ -d "$BUNDLE_SOURCE" ] || fail "run this script from the extracted package folder"
-[ -f "$SCRIPT_DIR/$APPLICATION_ID.desktop" ] || fail "the desktop entry is missing from the package"
+# Save the generated launcher files with each install so changes elsewhere in
+# ~/.local are never silently overwritten or removed. Recognise the old 0.4.3
+# installer by its recorded executable path and application identity.
+owned_file() {
+    local file="$1" backup="$APP_DIR/.installer-files/${1##*/}"
+    [ -d "$APP_DIR" ] && [ -f "$file" ] || return 1
+    if [ -d "$APP_DIR/.installer-files" ]; then
+        cmp -s "$backup" "$file"
+        return
+    fi
+    case "$file" in
+        "$WRAPPER") grep -Fxq "exec \"$EXECUTABLE\" \"\$@\"" "$file" ;;
+        "$DESKTOP_FILE") grep -Fxq "Exec=\"$EXECUTABLE\"" "$file" ;;
+        "$ICON_FILE") cmp -s "$ICON_SOURCE" "$file" ;;
+        "$METAINFO_FILE") grep -Fq "<id>$APPLICATION_ID</id>" "$file" ;;
+    esac
+}
 
-mkdir -p "$BIN_DIR" "$APPLICATIONS_DIR"
-mkdir -p "$(dirname "$ICON_FILE")" "$(dirname "$METAINFO_FILE")"
-rm -rf "$APP_DIR"
-mkdir -p "$APP_DIR"
-cp -a "$BUNDLE_SOURCE/." "$APP_DIR/"
-chmod +x "$EXECUTABLE"
-printf 'store-managed\n' > "$APP_DIR/$INSTALL_MARKER"
+for file in "${LAUNCHERS[@]}"; do
+    if [ -e "$file" ] && ! owned_file "$file"; then
+        fail "refusing to change an unrelated or modified file: $file"
+    fi
+done
 
-cat > "$WRAPPER" <<EOF
-#!/bin/sh
-exec "$EXECUTABLE" "\$@"
-EOF
-chmod +x "$WRAPPER"
+if [ "$UNINSTALL" -eq 1 ]; then
+    rm -f -- "${LAUNCHERS[@]}"
+    rm -rf -- "$APP_DIR"
+    refresh_caches
+    printf 'Removed %s from %s\n' "$APPLICATION_NAME" "$APP_DIR"
+    exit 0
+fi
 
-# Keep the shipped desktop entry as the single source and point Exec at this
-# installation so sessions without ~/.local/bin on PATH can still launch it.
-awk -v executable="$EXECUTABLE" '
-    /^Exec=/ { print "Exec=\"" executable "\""; next }
-    { print }
-' "$SCRIPT_DIR/$APPLICATION_ID.desktop" > "$DESKTOP_FILE"
-chmod 644 "$DESKTOP_FILE"
-cp -f "$SCRIPT_DIR/share/icons/hicolor/scalable/apps/$APPLICATION_ID.svg" "$ICON_FILE"
-cp -f "$SCRIPT_DIR/share/metainfo/$APPLICATION_ID.metainfo.xml" "$METAINFO_FILE"
+[ -d "$BUNDLE_SOURCE" ] && [ ! -L "$BUNDLE_SOURCE" ] || fail "extract the complete package first"
+for file in "$BUNDLE_SOURCE/$APPLICATION_NAME" "$BUNDLE_SOURCE/_internal/STORE-MANAGED" \
+            "$BUNDLE_SOURCE/LICENSE.txt" "$SCRIPT_DIR/$APPLICATION_ID.desktop" "$ICON_SOURCE" "$METAINFO_SOURCE"; do
+    [ -f "$file" ] && [ ! -L "$file" ] || fail "missing or invalid package file: $file"
+done
+mkdir -p "$BIN_DIR" "$APPLICATIONS_DIR" "${ICON_FILE%/*}" "${METAINFO_FILE%/*}" "${APP_DIR%/*}"
+
+# Finish copying and generating the replacement before moving a working copy.
+STAGE=$(mktemp -d "${APP_DIR%/*}/.mediatovideo.XXXXXXXX")
+cleanup() {
+    if [ -d "$STAGE/old" ] && [ ! -e "$APP_DIR" ]; then
+        mv -- "$STAGE/old" "$APP_DIR" || return 1
+    fi
+    rm -rf -- "$STAGE"
+}
+trap cleanup EXIT
+NEW="$STAGE/new"
+mkdir "$NEW"
+cp -a "$BUNDLE_SOURCE/." "$NEW/"
+chmod +x "$NEW/$APPLICATION_NAME"
+printf 'store-managed\n' > "$NEW/$INSTALL_MARKER"
+FILES="$NEW/.installer-files"
+mkdir "$FILES"
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$SHELL_PATH" > "$FILES/$WRAPPER_NAME"
+chmod 755 "$FILES/$WRAPPER_NAME"
+
+while IFS= read -r line; do
+    case "$line" in
+        Exec=*) printf 'Exec="%s"\n' "$DESKTOP_PATH" ;;
+        *) printf '%s\n' "$line" ;;
+    esac
+done < "$SCRIPT_DIR/$APPLICATION_ID.desktop" > "$FILES/${DESKTOP_FILE##*/}"
+cp "$ICON_SOURCE" "$METAINFO_SOURCE" "$FILES/"
+if [ -d "$APP_DIR" ]; then mv -- "$APP_DIR" "$STAGE/old"; fi
+mv -- "$NEW" "$APP_DIR"
+for file in "${LAUNCHERS[@]}"; do
+    cp -p "$APP_DIR/.installer-files/${file##*/}" "$file"
+done
 refresh_caches
 
 printf 'Installed %s %s\n  application: %s\n  command: %s\n  desktop entry: %s\n' \
     "$APPLICATION_NAME" "$PACKAGE_VERSION" "$APP_DIR" "$WRAPPER" "$DESKTOP_FILE"
-printf 'This store-managed build does not repair itself; install a fresh package instead.\n'
+printf 'To repair a damaged installation, run the installer again.\n'

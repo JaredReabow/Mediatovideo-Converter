@@ -19,6 +19,8 @@ import hashlib
 import json
 import os
 import platform
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -27,6 +29,7 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Callable, Sequence
+from xml.sax.saxutils import escape, quoteattr
 
 PACKAGING_LINUX_DIR = Path(__file__).resolve().parent
 REPOSITORY_ROOT = PACKAGING_LINUX_DIR.parents[1]
@@ -48,6 +51,8 @@ APPLICATION_NAME = "Mediatovideo Converter"
 EXECUTABLE_NAME = APPLICATION_NAME
 WRAPPER_NAME = "mediatovideo-converter"
 METADATA_LICENSE = "CC0-1.0"
+PROJECT_LICENSE = "LicenseRef-Mediatovideo-Paid"
+SUMMARY = "Trim and convert video and audio files"
 HOMEPAGE_URL = "https://github.com/JaredReabow/Mediatovideo-Converter"
 SUPPORTED_MACHINES = {"x86_64", "amd64"}
 ToolRunner = Callable[[Sequence[str]], tuple[int, str]]
@@ -74,23 +79,33 @@ def linux_package_application_version() -> str:
 def linux_package_archive_name(version: str) -> str:
     """Return the paid-download archive name for one application version."""
 
+    linux_package_validate_version(version)
     return f"Mediatovideo-Converter-{version}-linux-x64.tar.gz"
+
+
+def linux_package_validate_version(version: str) -> None:
+    """Restrict the version used in file names and the shell installer."""
+
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+(?:[-+][A-Za-z0-9._-]+)?", version):
+        raise ValueError("A numeric release version such as 0.5.0 is required.")
 
 
 def linux_package_desktop_entry(executable_path: str = WRAPPER_NAME) -> str:
     """Return the freedesktop desktop entry for the installed application."""
 
+    if not re.fullmatch(r"[A-Za-z0-9_./+-]+", executable_path):
+        raise ValueError("Specify a single unquoted desktop command without arguments.")
     return "".join(
         [
             "[Desktop Entry]\n",
             "Type=Application\n",
             f"Name={APPLICATION_NAME}\n",
-            "Comment=Combine camera media clips into videos\n",
+            f"Comment={SUMMARY}\n",
             f"Exec={executable_path}\n",
             f"Icon={APPLICATION_ID}\n",
             "Terminal=false\n",
-            "Categories=AudioVideo;Video;Utility;\n",
-            "Keywords=video;converter;media;mkv;mp4;ffmpeg;\n",
+            "Categories=AudioVideo;Video;Audio;\n",
+            "Keywords=video;audio;trim;convert;camera;media;mkv;mp4;ffmpeg;\n",
             "StartupNotify=true\n",
         ]
     )
@@ -110,17 +125,17 @@ def linux_package_metainfo(
             '<component type="desktop-application">\n',
             f"  <id>{APPLICATION_ID}</id>\n",
             f"  <name>{APPLICATION_NAME}</name>\n",
-            "  <summary>Combine camera media clips into videos</summary>\n",
+            f"  <summary>{SUMMARY}</summary>\n",
             f"  <metadata_license>{METADATA_LICENSE}</metadata_license>\n",
-            f"  <project_license>{project_license}</project_license>\n",
+            f"  <project_license>{escape(project_license)}</project_license>\n",
             '  <developer id="com.jaredreabow">\n',
             "    <name>Jared Reabow</name>\n",
             "  </developer>\n",
             "  <description>\n",
-            "    <p>Combines camera .media clips into playable videos, with folder-aware\n",
-            "    grouping, a graphical progress view, cancellation and an MKV to MP4 tool.</p>\n",
-            "    <p>The package carries its own Python, Tk, FFmpeg and FFprobe, so it does\n",
-            "    not depend on video tools installed on the machine.</p>\n",
+            "    <p>Preview a video, choose where it starts and ends, and save a new file.\n",
+            "    Convert video and audio, extract a soundtrack or save a single frame.</p>\n",
+            "    <p>Combine camera .media clips by folder or convert MKV recordings to MP4.\n",
+            "    Conversion runs locally with the included FFmpeg and FFprobe tools.</p>\n",
             "  </description>\n",
             f'  <launchable type="desktop-id">{APPLICATION_ID}.desktop</launchable>\n',
             "  <provides>\n",
@@ -129,16 +144,15 @@ def linux_package_metainfo(
             f'  <url type="homepage">{HOMEPAGE_URL}</url>\n',
             "  <branding>\n",
             '    <color type="primary">#2f6df6</color>\n',
-            '    <color type="accent">#e8b64c</color>\n',
             "  </branding>\n",
             "  <categories>\n",
             "    <category>AudioVideo</category>\n",
             "    <category>Video</category>\n",
-            "    <category>Utility</category>\n",
+            "    <category>Audio</category>\n",
             "  </categories>\n",
             '  <content_rating type="oars-1.1"/>\n',
             "  <releases>\n",
-            f'    <release version="{version}" date="{released}" type="stable"/>\n',
+            f'    <release version={quoteattr(version)} date={quoteattr(released)} type="stable"/>\n',
             "  </releases>\n",
             "</component>\n",
         ]
@@ -148,6 +162,7 @@ def linux_package_metainfo(
 def linux_package_install_script(version: str) -> str:
     """Render ``install.sh`` for one package version."""
 
+    linux_package_validate_version(version)
     template = (PACKAGING_LINUX_DIR / "install.sh").read_text(encoding="utf-8")
     replacements = {
         "@APPLICATION_NAME@": APPLICATION_NAME,
@@ -311,11 +326,26 @@ def linux_package_stage(
 ) -> dict[str, Path]:
     """Lay out the installable payload and return its key paths."""
 
+    linux_package_validate_version(version)
+    if application_name != APPLICATION_NAME or project_license != PROJECT_LICENSE:
+        raise ValueError("The name and licence must match the paid Linux application.")
+    if not (bundle / "LICENSE.txt").is_file():
+        raise ValueError("The paid application licence is missing from the bundle.")
     payload_dir.mkdir(parents=True, exist_ok=True)
     target = payload_dir / application_name
     if target.exists():
         shutil.rmtree(target)
     shutil.copytree(bundle, target, symlinks=True)
+
+    # The Linux FFmpeg recipe embeds its absolute --prefix, include and library
+    # paths in the reported configuration. Use the source kit's WORK variable
+    # in buyer documents while preserving the full build flags and tool hashes.
+    for document in ("BUILD-MANIFEST.json", "THIRD-PARTY-NOTICES.txt"):
+        path = target / document
+        contents = path.read_text(encoding="utf-8")
+        work = re.search(r'--prefix=(/[^\s"]+)/prefix(?:\s|"|$)', contents)
+        if work:
+            path.write_text(contents.replace(work[1] + "/", "$WORK/"), encoding="utf-8")
 
     desktop = payload_dir / f"{APPLICATION_ID}.desktop"
     desktop.write_text(linux_package_desktop_entry(), encoding="utf-8")
@@ -363,11 +393,15 @@ def linux_package_buyer_readme(
             f"{application_name} {version} for Linux x64\n",
             "===========================================\n",
             "\n",
-            "Install for the current user (no administrator password):\n",
+            "Preview a file, trim a clip, convert video or audio, or save a single\n",
+            "frame. You can also combine camera .media clips or convert MKV to MP4.\n",
+            "\n",
+            "Verify the download with its .sha256 file before extracting. From the\n",
+            "extracted folder, install for your account without administrator rights.\n",
             "\n",
             "  ./install.sh\n",
             "\n",
-            "Remove the installation again:\n",
+            "To remove the application, run this from the same extracted folder.\n",
             "\n",
             "  ./install.sh --uninstall\n",
             "\n",
@@ -380,10 +414,12 @@ def linux_package_buyer_readme(
             "If files are damaged, install the latest purchased package again over\n",
             "the old copy.\n",
             "\n",
-            "Licences: the application licence is " + project_license + ". The bundled\n",
-            f"video tools are described in {application_name}/THIRD-PARTY-NOTICES.txt.\n",
+            f"Application licence  {project_license}\n",
+            "Your purchase covers personal and internal business use. You may not\n",
+            "redistribute the application. Third-party components retain their own\n",
+            f"licences and rights. See {application_name}/LICENSE.txt and\n",
+            f"{application_name}/THIRD-PARTY-NOTICES.txt for details.\n",
             f"Build provenance and hashes are in {application_name}/BUILD-MANIFEST.json.\n",
-            "Verify the download with the .sha256 file supplied beside the archive.\n",
             "\n",
             "Home page: " + HOMEPAGE_URL + "\n",
         ]
@@ -408,19 +444,19 @@ def linux_package_notice(payload_dir: Path, application_name: str = APPLICATION_
         except ValueError:
             manifest = {}
         application = manifest.get("application") or {}
-        tools = (manifest.get("tools") or {}).get("tools") or {}
+        tools = manifest.get("tools") or {}
         lines.append(f"Application version: {application.get('version', 'unknown')}")
         for name in ("ffmpeg", "ffprobe"):
             entry = tools.get(name) or {}
             lines.append(f"{name}: {entry.get('version', 'unknown')}")
             configuration = entry.get("configuration") or ""
             if configuration:
-                lines.append(f"  configuration: {configuration}")
+                lines.append(f"  configuration: {configuration.removeprefix('configuration: ')}")
         lines.append("")
         lines.append(
-            "FFmpeg is redistributed under the licence its build configuration selects. "
-            "Offer the corresponding FFmpeg source for the packaged version and keep "
-            "FFMPEG-LICENSE.txt with the application."
+            "The paid application terms leave your third-party rights intact. "
+            "See FFMPEG-LICENSE.txt in the application directory for the terms, "
+            "source archive name and build instructions for the separate tools."
         )
     else:
         lines.append("The bundle manifest was not found; do not redistribute this copy.")
@@ -535,11 +571,11 @@ def linux_package_parser() -> argparse.ArgumentParser:
                         help="directory that receives the bundle and the paid archive")
     parser.add_argument("--work-dir", type=Path, default=REPOSITORY_ROOT / "build" / "linux-package",
                         help="PyInstaller work directory")
-    parser.add_argument("--version", default=None,
-                        help="package version (defaults to mediatovideo_converter.__version__)")
-    parser.add_argument("--project-license", required=True,
-                        help="AppStream project licence for this build; no default is assumed")
-    parser.add_argument("--name", default=APPLICATION_NAME,
+    parser.add_argument("--version", default=APPLICATION_VERSION, choices=[APPLICATION_VERSION],
+                        help="must match the release embedded in the application")
+    parser.add_argument("--project-license", required=True, choices=[PROJECT_LICENSE],
+                        help="AppStream identifier for the paid application licence")
+    parser.add_argument("--name", default=APPLICATION_NAME, choices=[APPLICATION_NAME],
                         help="application name used by the native build")
     parser.add_argument("--check-only", action="store_true",
                         help="validate the host and tools, print the plan, then stop")
@@ -558,6 +594,8 @@ def linux_package_main(argv: Sequence[str] | None = None) -> int:
     arguments = linux_package_parser().parse_args(argv)
     version = arguments.version or linux_package_application_version()
     problems = linux_package_preflight(arguments.ffmpeg_bin, arguments.ffmpeg_license)
+    if not (REPOSITORY_ROOT / "LICENSE.txt").is_file():
+        problems.append("LICENSE.txt is required for the paid application")
     if problems:
         print("PACKAGE REFUSED", file=sys.stderr)
         for problem in problems:
@@ -576,7 +614,7 @@ def linux_package_main(argv: Sequence[str] | None = None) -> int:
     )
     if arguments.check_only:
         print("Linux x64 paid package preflight passed.")
-        print("Build command: " + " ".join(command))
+        print("Build command: " + shlex.join(command))
         print("Archive: " + str(output_dir / linux_package_archive_name(version)))
         return 0
 

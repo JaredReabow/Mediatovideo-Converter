@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tarfile
@@ -55,17 +56,20 @@ def make_bundle(root: Path, version: str = "0.4.3") -> Path:
     manifest = {
         "application": {"name": helper.APPLICATION_NAME, "version": version},
         "tools": {
-            "tools": {
-                "ffmpeg": {
-                    "version": "8.1.2",
-                    "configuration": "--enable-gpl --enable-version3",
-                },
-                "ffprobe": {"version": "8.1.2", "configuration": "--enable-gpl"},
-            }
+            "ffmpeg": {
+                "version": "8.1.2",
+                "configuration": "configuration: --prefix=/home/builder/work/prefix "
+                                 "--enable-gpl --extra-ldflags=-L/home/builder/work/lib",
+            },
+            "ffprobe": {"version": "8.1.2", "configuration": "--enable-gpl"},
         },
     }
     (bundle / "BUILD-MANIFEST.json").write_text(json.dumps(manifest), encoding="utf-8")
-    (bundle / "THIRD-PARTY-NOTICES.txt").write_text("notices\n", encoding="utf-8")
+    (bundle / "LICENSE.txt").write_text("Paid application licence\n", encoding="utf-8")
+    (bundle / "THIRD-PARTY-NOTICES.txt").write_text(
+        "--prefix=/home/builder/work/prefix --extra-cflags=-I/home/builder/work/deps/usr/include\n",
+        encoding="utf-8",
+    )
     return bundle
 
 
@@ -75,17 +79,17 @@ class DesktopAndMetainfoTests(unittest.TestCase):
         self.assertIn("Type=Application\n", entry)
         self.assertIn(f"Exec={helper.WRAPPER_NAME}\n", entry)
         self.assertIn(f"Icon={helper.APPLICATION_ID}\n", entry)
-        self.assertIn("Categories=AudioVideo;Video;Utility;\n", entry)
+        self.assertIn("Categories=AudioVideo;Video;Audio;\n", entry)
         self.assertIn("Terminal=false\n", entry)
 
     def test_metainfo_parses_and_matches_release(self) -> None:
         document = helper.linux_package_metainfo(
-            "0.4.3", "MIT", "2026-12-17"
+            "0.4.3", helper.PROJECT_LICENSE, "2026-12-17"
         )
         root = ElementTree.fromstring(document)
         self.assertEqual(root.get("type"), "desktop-application")
         self.assertEqual(root.findtext("id"), helper.APPLICATION_ID)
-        self.assertEqual(root.findtext("project_license"), "MIT")
+        self.assertEqual(root.findtext("project_license"), "LicenseRef-Mediatovideo-Paid")
         launchable = root.find("launchable")
         self.assertIsNotNone(launchable)
         self.assertEqual(launchable.get("type"), "desktop-id")
@@ -100,6 +104,27 @@ class DesktopAndMetainfoTests(unittest.TestCase):
         root = ElementTree.parse(icon).getroot()
         self.assertTrue(root.tag.endswith("svg"))
         self.assertEqual(root.get("viewBox"), "0 0 512 512")
+
+    def test_metainfo_escapes_text_and_attributes_without_injecting_markup(self) -> None:
+        version = '0.5.0" test="yes'
+        licence = "<test> & 'quoted'"
+        date = '2026-12-30" extra="attribute'
+        root = ElementTree.fromstring(helper.linux_package_metainfo(version, licence, date))
+        self.assertEqual(root.findtext("project_license"), licence)
+        self.assertEqual(root.find("releases/release").attrib, {
+            "version": version, "date": date, "type": "stable",
+        })
+        self.assertIn("Trim and convert video and audio", root.findtext("summary"))
+        self.assertIn("camera .media", "".join(root.find("description").itertext()))
+
+    def test_rejects_shell_and_path_injection(self) -> None:
+        for version in ('0.5.0"$(id)', "0.5.0/../other", "0.5.0\n", "$HOME"):
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                helper.linux_package_install_script(version)
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                helper.linux_package_archive_name(version)
+        with self.assertRaises(ValueError):
+            helper.linux_package_desktop_entry("program\nExec=other")
 
 
 class InstallScriptTests(unittest.TestCase):
@@ -187,6 +212,19 @@ class PreflightTests(unittest.TestCase):
 
 
 class BundleAndStageTests(unittest.TestCase):
+    def test_paid_stage_requires_licence_and_fixed_application_identity(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            bundle = make_bundle(root)
+            paid = helper.PROJECT_LICENSE
+            for licence, name in (("LicenseRef-Free", helper.APPLICATION_NAME), (paid, "../other")):
+                with self.assertRaises(ValueError):
+                    helper.linux_package_stage(root / "payload", bundle, "0.5.0", licence, name)
+            (bundle / "LICENSE.txt").unlink()
+            with self.assertRaises(ValueError):
+                helper.linux_package_stage(root / "payload", bundle, "0.5.0", paid)
+            self.assertFalse((root / "payload").exists())
+
     def test_verify_bundle_requires_the_store_marker(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             bundle = make_bundle(Path(temporary))
@@ -200,7 +238,7 @@ class BundleAndStageTests(unittest.TestCase):
             root = Path(temporary)
             bundle = make_bundle(root)
             payload = root / "payload" / "Mediatovideo-Converter-0.4.3-linux-x64"
-            paths = helper.linux_package_stage(payload, bundle, "0.4.3", "MIT")
+            paths = helper.linux_package_stage(payload, bundle, "0.4.3", helper.PROJECT_LICENSE)
             self.assertTrue((paths["bundle"] / "_internal" / helper.STORE_MARKER).is_file())
             self.assertTrue(paths["installer"].is_file())
             self.assertTrue(paths["installer"].stat().st_mode & 0o111)
@@ -211,8 +249,20 @@ class BundleAndStageTests(unittest.TestCase):
             self.assertEqual(release.get("version"), "0.4.3")
             notice = (payload / "NOTICE.txt").read_text(encoding="utf-8")
             self.assertIn("ffmpeg: 8.1.2", notice)
+            self.assertIn("ffprobe: 8.1.2", notice)
+            self.assertNotIn("configuration: configuration:", notice)
+            for path in (payload / "NOTICE.txt", paths["bundle"] / "BUILD-MANIFEST.json",
+                         paths["bundle"] / "THIRD-PARTY-NOTICES.txt"):
+                contents = path.read_text(encoding="utf-8")
+                self.assertNotIn("/home/builder", contents)
+                self.assertIn("--prefix=$WORK/prefix", contents)
             buyer = (payload / "README.txt").read_text(encoding="utf-8")
             self.assertIn("install.sh", buyer)
+            self.assertIn("personal and internal business use", buyer)
+            self.assertIn("redistribute the application", buyer)
+            self.assertIn("Third-party components retain", buyer)
+            self.assertIn("trim", buyer)
+            self.assertIn("video or audio", buyer)
 
             archive = root / helper.linux_package_archive_name("0.4.3")
             helper.linux_package_archive(payload, archive)
@@ -277,13 +327,111 @@ class LibraryCheckTests(unittest.TestCase):
         self.assertEqual(problems, [])
 
 
+@unittest.skipUnless(os.name == "posix", "The installer requires a POSIX file system.")
+class InstallerSafetyTests(unittest.TestCase):
+    """Exercise installation in an isolated home without changing a real desktop."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.payload = self.root / "payload"
+        self.prefix = self.root / "prefix"
+        self.app = self.prefix / "share/mediatovideo-converter"
+        self.wrapper = self.prefix / "bin" / helper.WRAPPER_NAME
+        self.data = self.root / "data"
+        self.desktop = self.data / "applications" / f"{helper.APPLICATION_ID}.desktop"
+        self.env = {"HOME": str(self.root), "PREFIX": str(self.prefix), "XDG_DATA_HOME": str(self.data)}
+        helper.linux_package_stage(
+            self.payload, make_bundle(self.root, "0.5.0"), "0.5.0", helper.PROJECT_LICENSE
+        )
+
+    def install(self, *args: str, success: bool = True) -> None:
+        result = subprocess.run(
+            ["bash", str(self.payload / "install.sh"), *args], cwd=self.root,
+            capture_output=True, text=True, env=self.env,
+        )
+        self.assertEqual(result.returncode == 0, success, result.stderr + result.stdout)
+
+    def test_refuses_unmarked_or_incorrectly_marked_directory(self) -> None:
+        self.app.mkdir(parents=True)
+        saved = self.app / "save-this"
+        saved.write_text("unrelated")
+        for marker in (None, "something else"):
+            if marker:
+                (self.app / ".packaged-by-mediatovideo-installer").write_text(marker)
+            self.install(success=False)
+            self.install("--uninstall", success=False)
+            self.assertEqual(saved.read_text(), "unrelated")
+
+    def test_rejects_symlinks_and_unowned_launchers(self) -> None:
+        self.wrapper.parent.mkdir(parents=True)
+        other = self.root / "private"
+        other.write_text("unchanged")
+        self.wrapper.symlink_to(other)
+        self.install(success=False)
+        self.assertEqual(other.read_text(), "unchanged")
+        self.wrapper.unlink()
+        self.wrapper.write_text("another application")
+        self.install(success=False)
+        self.assertEqual(self.wrapper.read_text(), "another application")
+        self.wrapper.unlink()
+        self.app.parent.symlink_to(self.root)
+        self.install(success=False)
+        self.assertFalse(self.app.exists())
+
+    def test_safe_reinstall_and_uninstall_preserve_modified_files(self) -> None:
+        self.install()
+        self.install()
+        self.desktop.write_text("modified")
+        self.install(success=False)
+        self.install("--uninstall", success=False)
+        self.assertTrue(self.app.is_dir())
+        self.assertEqual(self.desktop.read_text(), "modified")
+
+    def test_incomplete_package_preserves_existing_installation(self) -> None:
+        self.install()
+        (self.payload / helper.APPLICATION_NAME / helper.APPLICATION_NAME).unlink()
+        self.install(success=False)
+        self.assertTrue((self.app / helper.APPLICATION_NAME).exists())
+
+    def test_literal_shell_characters_and_desktop_field_codes(self) -> None:
+        prefix = self.root / 'space " \\ $HOME $(touch BAD) `touch BAD2` %f'
+        self.install("--prefix", str(prefix))
+        wrapper = prefix / "bin" / helper.WRAPPER_NAME
+        subprocess.run([str(wrapper)], env=self.env, cwd=self.root, check=True)
+        self.assertFalse((self.root / "BAD").exists())
+        self.assertFalse((self.root / "BAD2").exists())
+        self.assertIn("%%f", self.desktop.read_text())
+        self.assertIn(r"\\$HOME", self.desktop.read_text())
+        self.install("--prefix", str(prefix), "--uninstall")
+        self.assertFalse(wrapper.exists())
+
+    def test_staging_prefix_uses_final_launch_path_and_no_live_home(self) -> None:
+        stage = self.root / "staging"
+        self.env.pop("XDG_DATA_HOME")
+        self.env["DESTDIR"] = str(stage)
+        self.install("--prefix", "/usr")
+        wrapper = stage / "usr/bin" / helper.WRAPPER_NAME
+        desktop = stage / "usr/share/applications" / f"{helper.APPLICATION_ID}.desktop"
+        for launcher in (wrapper, desktop):
+            self.assertIn("/usr/share/mediatovideo-converter/", launcher.read_text())
+            self.assertNotIn(str(stage), launcher.read_text())
+        self.assertFalse((self.root / ".local").exists())
+
+    def test_rejects_unsafe_paths_before_creating_any_files(self) -> None:
+        for path in ("../other", "/usr/../other", "line\nbreak", ""):
+            self.install("--prefix", path, success=False)
+        self.assertFalse(self.wrapper.exists())
+
+
 class InstallerRunTests(unittest.TestCase):
     def test_installer_installs_and_uninstalls_a_staged_payload(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             bundle = make_bundle(root)
             payload = root / "payload" / "Mediatovideo-Converter-0.4.3-linux-x64"
-            helper.linux_package_stage(payload, bundle, "0.4.3", "MIT")
+            helper.linux_package_stage(payload, bundle, "0.4.3", helper.PROJECT_LICENSE)
 
             prefix = root / "prefix"
             data_home = root / "data"

@@ -14,23 +14,94 @@ from typing import Any
 
 def _self_test_run(command: list[str]) -> str:
     """Run a real video command with a deadline and include failure diagnostics."""
-    result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    result = subprocess.run(command, capture_output=True, text=True, timeout=30, creationflags=flags)
     if result.returncode:
         raise RuntimeError(f'{Path(command[0]).name} failed: {result.stderr[-4000:]}')
     return result.stdout
 
 
 def _self_test_gui() -> dict[str, Any]:
-    """Realize the actual main window and MKV dialog through their public APIs."""
+    """Run the file, clip, setup and camera workflows inside the shipped Tk process."""
+    import time
     import tkinter as tk
+    from tkinter import messagebox
+    from . import direct
     from .WEB_UI import MediaToVideoApp, MkvToMp4Dialog
 
     root = tk.Tk()
+    # Avoid hanging headless CI on a modal error. A real error must still fail
+    # the test and its complete text must reach the machine-readable report.
+    failures = []
+    original = messagebox.showwarning, messagebox.showerror
+
+    def record(title, detail, **_):
+        failures.append(f'{title}: {detail}')
+
+    def wait_for(predicate, what, seconds=35):
+        until = time.monotonic() + seconds
+        while True:
+            root.update()
+            if failures:
+                raise RuntimeError(failures[0])
+            if predicate():
+                break
+            if time.monotonic() >= until:
+                raise RuntimeError(f'Timed out waiting for {what}. {studio.status.get()} {studio.health.get()}')
+            time.sleep(.02)
+
+    messagebox.showwarning = messagebox.showerror = record
     try:
-        MediaToVideoApp(root)
+        app = MediaToVideoApp(root)
+        studio = app.studio
+        wait_for(lambda: studio.tools is not None and app.ready_announced, 'media tools')
+        for button in (studio.add_button, studio.export_one, studio.setup_button, studio.folder_button):
+            if not button.winfo_viewable() or button.winfo_height() < 12:
+                raise RuntimeError(f'Missing or clipped file control: {button.cget("text")}')
+        studio.studio_setup()
+        root.update()
+        if not studio.wizard or not studio.wizard.winfo_viewable():
+            raise RuntimeError('The setup guide did not open.')
+        studio._setup_step(1)
+        tools = studio.tools
+        with tempfile.TemporaryDirectory(prefix='mediatovideo-editor-') as folder:
+            studio.output.set(folder)
+            if not studio._check_folder():
+                raise RuntimeError(studio.access.get())
+            studio._setup_step(2)
+            studio._end_setup()
+            source = Path(folder) / 'Small test.mov'
+            _self_test_run([tools.ffmpeg, '-hide_banner', '-v', 'error', '-nostdin',
+                            '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=25',
+                            '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
+                            '-t', '2', '-c:v', 'mpeg4', '-c:a', 'pcm_s16le', str(source)])
+            studio.studio_add((source,))
+            wait_for(lambda: not studio.busy and studio.preview_photo is not None, 'a preview frame')
+            studio._set_position(.4)
+            studio.mark_in.invoke()
+            studio._set_position(1.6)
+            studio.mark_out.invoke()
+            if direct.direct_seconds(studio.start.get()) != .4 or direct.direct_seconds(studio.end.get()) != 1.6:
+                raise RuntimeError('The trim handles did not retain their positions.')
+            studio.export_one.invoke()
+            wait_for(lambda: not studio.busy, 'the trimmed export', 65)
+            if not studio.current.result or not source.is_file():
+                raise RuntimeError('Missing original or trimmed copy.')
+            clip = direct.direct_probe(tools, studio.current.result)
+            if (clip.video_codec, clip.audio_codec) != ('h264', 'aac') or abs(clip.duration - 1.2) > .1:
+                raise RuntimeError(f'Unexpected trimmed export: {clip.direct_summary()}')
+            studio._toggle('right')
+            studio._toggle('left')
+            root.update()
+            if studio.right.winfo_ismapped() or studio.left.winfo_ismapped():
+                raise RuntimeError('A side panel did not collapse.')
+            studio._toggle('left')
+            studio._toggle('right')
+            studio._remove(True)
+        studio.studio_switch('camera')
         root.update()
         labels: dict[str, tk.Widget] = {}
-        pending = list(root.winfo_children())
+        pending = list(studio.camera_host.winfo_children())
         while pending:
             widget = pending.pop()
             pending.extend(widget.winfo_children())
@@ -38,19 +109,21 @@ def _self_test_gui() -> dict[str, Any]:
                 labels[str(widget.cget('text'))] = widget
             except tk.TclError:
                 continue
-        expected = ('Source', 'Output', '1. Scan source', '2. Convert videos',
-                    'Open diagnostic log')
+        expected = ('Source', 'Output', '1. Scan source', '2. Convert videos', 'Open diagnostic log')
         for label in expected:
             widget = labels.get(label)
             if widget is None or not widget.winfo_viewable() or widget.winfo_width() <= 1:
-                raise RuntimeError(f'The main window did not realize its {label!r} control.')
+                raise RuntimeError(f'The camera view did not realize its {label!r} control.')
         MkvToMp4Dialog(root)
         root.update()
         dialogs = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)]
         if not dialogs or not dialogs[0].winfo_viewable():
             raise RuntimeError('The MKV to MP4 dialog did not open.')
-        return {'main_controls': list(expected), 'mkv_dialog': True, 'tk': root.tk.call('package', 'require', 'Tk')}
+        return {'main_controls': list(expected), 'mkv_dialog': True, 'setup': True,
+                'tk': root.tk.call('package', 'require', 'Tk'), 'preview': True,
+                'trimmed_duration': clip.duration, 'formats': [p.key for p in tools.profiles]}
     finally:
+        messagebox.showwarning, messagebox.showerror = original
         root.destroy()
 
 

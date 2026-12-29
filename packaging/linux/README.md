@@ -52,8 +52,8 @@ helper does not produce a Flatpak.
 ```sh
 xvfb-run -a python packaging/linux/build_linux_package.py \
   --ffmpeg-bin /opt/ffmpeg/bin \
-  --ffmpeg-license /opt/ffmpeg/LICENSE.md \
-  --project-license <licence declared by the project owner> \
+  --ffmpeg-license /opt/ffmpeg/FFMPEG-LICENSE.txt \
+  --project-license LicenseRef-Mediatovideo-Paid \
   --output-dir dist \
   --self-test
 ```
@@ -108,13 +108,28 @@ Mediatovideo-Converter-<version>-linux-x64/
 `share/mediatovideo-converter`, a `bin/mediatovideo-converter` wrapper, the
 desktop entry, icon and metainfo. `--prefix` changes the tree and
 `--uninstall` removes it after checking the installer marker. `DESTDIR` stages
-a root filesystem for distribution packages.
+a root filesystem for distribution packages. Staged launchers point at the
+final prefix. To stage a system tree, use `DESTDIR=/path/to/staging
+./install.sh --prefix /usr` with `XDG_DATA_HOME` unset.
+
+The installer prepares the replacement in a temporary directory beside the
+existing application. It refuses to overwrite unmarked applications, symbolic
+links or changed launcher files. If it reports a conflict, inspect the named
+file and move it to a safe location before retrying.
 
 ## Licensing and redistribution
 
-- FFmpeg is redistributed under the licence its build configuration selects.
-  Keep `FFMPEG-LICENSE.txt` and the corresponding-source information from
-  `BUILD-MANIFEST.json` with every paid download.
-- `--project-license` is required. The helper does not assume a licence for a
-  paid build, so pass the project owner's declared licence explicitly.
+- The paid Linux application requires the owner's `LICENSE.txt` and
+  `--project-license LicenseRef-Mediatovideo-Paid`. The purchase permits personal
+  use and internal business use. It does not permit redistribution of the
+  application. Third-party components retain the rights in their own licences.
+- For Linux 0.5.0, ship the exact corresponding source kit
+  `Mediatovideo-FFmpeg-8.1.4-linux-x64-source.tar.gz` and its SHA-256 file
+  alongside the paid application. Keep the generated `FFMPEG-LICENSE.txt`
+  inside the installed bundle. The earlier 0.4.3 kit lacks the extra libraries.
+- See [the offline FFmpeg build instructions](ffmpeg/README.md). Copy
+  `ffmpeg/build.sh`, `ffmpeg/notices.sh`, `ffmpeg/inputs.sha256` and that
+  README into the source kit along with the listed inputs. Use its
+  `work/prefix/bin` directory and generated notice file for the two FFmpeg
+  options above. The new toolchain adds MP3, WebM, Opus, Vorbis, PNG and APNG.
 - Only the AppStream metadata in this folder is offered under `CC0-1.0`.

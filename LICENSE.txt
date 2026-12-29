@@ -1,0 +1,20 @@
+Mediatovideo Converter
+Copyright © 2026 Jared Reabow. All rights reserved.
+
+Paid desktop application licence
+
+A purchaser may install and use the purchased application for personal use
+and internal business use. The purchaser may make a backup for those uses.
+Redistribution, resale, sublicensing and public sharing of the application
+are not permitted without the publisher's written permission.
+
+This licence applies to the publisher's application only. Store terms apply
+to purchases and downloads through the respective storefront. These terms
+do not limit rights that cannot be excluded under applicable law.
+
+Third-party software retains its own licences. In particular, these terms
+do not restrict any right to use, modify, replace, reverse engineer for
+debugging modifications to, or redistribute third-party components under
+their own licences. See the bundled third-party notices and FFmpeg licence.
+Matching media-tool source and build instructions are available at
+https://github.com/JaredReabow/Mediatovideo-Converter/releases/tag/v0.5.0-support-files

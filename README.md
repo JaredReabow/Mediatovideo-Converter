@@ -1,23 +1,61 @@
 # Mediatovideo Converter
 
-Mediatovideo Converter is a simple Windows and macOS desktop application for
-combining camera `.media` clips into usable video files. It expands the
-[original FFmpeg concat gist](https://gist.github.com/priintpar/f7a56af8977206e9f45b486f767b02ac)
-with folder-aware grouping, validation, progress reporting, cancellation, and a
-graphical interface.
+Convert local video and audio, cut clips, export stills or loops, and combine
+dated camera recordings. Processing runs on your computer. The app has no
+sign-in, advertising or media upload.
+
+[Website and help](https://jaredreabow.github.io/Mediatovideo-Converter/) ·
+[Privacy](docs/PRIVACY.md) · [Support](https://github.com/JaredReabow/Mediatovideo-Converter/issues)
+
+![Convert and trim in the Linux app, with a generated harbour clip](site/assets/editor.png)
+
+## Convert a file or a batch
+
+1. Open **Setup & help** to check the included tools and test write access.
+   Choose the destination in the system folder picker, especially on macOS.
+2. In **Convert & trim**, select **Add files**. Use the left panel to select
+   a recording. Its duration, dimensions and tracks appear above the preview.
+3. Drag the gold handles to select a clip, or type a time such as
+   `00:01:23.500` or `83.5`. Click the timeline to see a frame. With focus on
+   the timeline, the arrow keys move 0.1 seconds, Shift moves one second and
+   **I** / **O** set the start and end. **Reset** restores the full range.
+4. Pick an export type and format. Set the maximum dimensions, quality or
+   **Remove audio** if available. The right panel applies these settings to
+   the next export. Each file keeps its own trim range and output name.
+5. **Export file** writes the selected item. **Export all** writes the queue
+   in order. Pick an audio format to extract sound from a batch that includes
+   audio-only files. Every selected source must contain the required track.
+   Existing files are kept and new copies get numbered. Cancelling preserves
+   completed exports. **Open folder** shows the results.
+
+| Export type | Examples |
+| --- | --- |
+| Video | MP4, MOV, MKV, WebM, M4V, AVI, MPG, TS, WMV, FLV, ProRes 422 and FFV1 |
+| Audio | MP3, M4A, WAV, FLAC, ALAC, AIFF, AAC, Opus, Ogg Vorbis, WMA, AC-3, MP2, CAF and AU |
+| Animation | Silent GIF or APNG loops at 12 fps |
+| Frame | JPEG or PNG at the selected start |
+
+Options depend on the bundled encoders and the selected file. For instance,
+the Apple silicon build supports HEVC export via VideoToolbox. Direct export
+uses the first picture and audio tracks. It omits subtitles, chapters,
+attachments and additional tracks. The preview shows individual frames.
+The app trims a single continuous range per file. Time precision is limited
+by frame rate, encoder delay and container timestamps.
 
 ## Installation
 
-The preferred distribution is a **self-contained native app**. The native build
-carries its own Python, Tcl/Tk, FFmpeg, FFprobe, and required shared libraries.
-It does not need Homebrew, a system Python, or video tools on PATH. Native build
-archives are produced by the GitHub **Build native applications** workflow and
-are retained as workflow artifacts after all checks pass. They are separate
-from GitHub's **Download ZIP**, which contains source code only.
+See the [website](https://jaredreabow.github.io/Mediatovideo-Converter/#platforms)
+for current availability. Target platforms are Apple silicon running macOS
+13 or later, Windows x64 and Ubuntu 24.04 x64. Each paid edition is intended
+to cost about AUD $2, subject to regional pricing. The store packages include
+Python, Tk and offline media tools. Store updates and repair go through the
+distributor. Keep the [licence](LICENSE.txt) and third-party notices with
+the app. [Media tool sources and build instructions](https://github.com/JaredReabow/Mediatovideo-Converter/releases/tag/v0.5.0-support-files)
+are published separately. The original camera workflow grew out of an
+[FFmpeg concat script](https://gist.github.com/priintpar/f7a56af8977206e9f45b486f767b02ac).
 
-- macOS: extract the archive and open `Mediatovideo Converter.app`.
-- Windows: extract the entire archive, keep its files together, and open
-  `Mediatovideo Converter.exe` inside the application folder.
+For Ubuntu, unpack the downloaded archive and run `./install.sh` as your own
+user. The source archive on GitHub is for developers.
 
 For a source checkout, double-click `run_macos.command` or `run_windows.bat`.
 These launchers verify the runtime, repair/install missing or outdated
@@ -46,7 +84,7 @@ still needs testing when the operating system or toolkit changes.
 Every normal application start creates or appends to a UTF-8 diagnostic log.
 It records the application version, Python and loaded Tk versions, runtime and
 FFmpeg checks, scan/conversion activity, errors with tracebacks, and shutdown.
-The main window has an **Open diagnostic log** button. You can also locate the
+Open **Setup & help** and select **Open diagnostic log**. You can also locate the
 active log without opening the GUI:
 
 ```sh
@@ -96,7 +134,7 @@ To report an issue, reproduce it once, copy the current diagnostic log (and
 relevant rotated backups), and include the app version, operating system,
 whether you used the package or source launcher, and what you clicked.
 
-## Automatic repair of a damaged packaged app
+## Offline repair for standalone developer builds
 
 After the packaged application passes its startup checks, it saves a complete
 offline recovery copy outside the application folder. If a later startup finds
@@ -138,43 +176,16 @@ To prepare the offline backup explicitly after installing a package, run its
 native executable with `--prepare-recovery`. The native CI harness also tests
 restoration of a disposable damaged copy; it never damages your installed app.
 
-## Real application screenshots
-
-These are screenshots of the actual macOS application, not interface renders.
-The Windows application has the same controls with native Windows styling. The
-screenshots were taken with empty fields and contain no user folders, filenames,
-media, video frames, or photographs.
-
-![Actual Mediatovideo Converter main window on macOS](docs/app-screenshot-macos.png)
-
-![Actual MKV-to-MP4 window on macOS](docs/mkv-to-mp4-screenshot-macos.png)
-
-## What the application does
-
-Mediatovideo Converter has two workflows:
-
-1. **Folder conversion** recursively finds camera `.media` clips, organises
-   them by date and optional child folder, then joins each group into an MKV or
-   MP4 video.
-2. **Single-file conversion** takes an existing MKV and creates a compatible
-   H.264/AAC MP4.
-
-All video processing happens locally with FFmpeg. Nothing is uploaded. The
-first-run installer only uses the internet when a required component is
-missing.
-
 ## Folder conversion: step by step
 
-1. Start the native launcher for the operating system. It checks Python,
-   Tkinter, FFmpeg, and FFprobe before opening the app.
-2. Choose a **Source** folder containing `.media` files. The app suggests a
-   `Converted Videos` folder beside the selected source, which can be changed.
+1. Open **Camera folders** from the top bar.
+2. Choose a **Source** folder containing `.media` files. Choose the output folder too. The Mac App Store edition needs an explicit selection.
 3. Choose the grouping, output layout, video format, and filename style.
 4. Click **1. Scan source**. The app shows scan activity, the dates/categories
    it found, clip counts, and the number of videos it will create.
 5. Review the scan table, then click **2. Convert videos**.
 6. Follow the overall and current-video progress bars, status text, and activity
-   log. When complete, click **Open output folder**.
+   log. When complete, click **Open folder**.
 
 Changing the source or grouping after a scan invalidates the old preview, so
 the app clearly asks for another scan before conversion.
@@ -209,7 +220,7 @@ the selected source folder, and the scan log reports that their date path was
 not recognised. `.media` matching is case-insensitive, and clips are joined in
 stable full-relative-path order.
 
-## Every main-window control
+## Camera folder controls
 
 | Control | Function |
 | --- | --- |
@@ -226,7 +237,7 @@ stable full-relative-path order.
 | **2. Convert videos** | Starts conversion only after a successful scan and valid output selection. |
 | **Cancel** | Requests a safe stop for the active scan or conversion. |
 | **MKV → MP4 tool** | Opens the independent single-file converter. |
-| **Open output folder** | Opens the selected destination in Finder or File Explorer. |
+| **Open folder** | Opens the selected destination in Finder or File Explorer. |
 
 ## Output layout and filenames
 
@@ -292,7 +303,7 @@ full drive, missing H.264 encoder, unreadable clip, timestamp mismatch, and
 missing FFmpeg tools have specific recovery guidance. A failed group does not
 silently stop other planned groups.
 
-## Automatic first-run setup
+## First-run setup for source builds
 
 The self-contained application carries its own dependencies and needs no
 first-run package installation. For source checkouts, the launchers enforce
@@ -396,7 +407,7 @@ review the suggested `.mp4` destination. The tool:
 - shows encoding percentage and immediately acknowledges cancellation;
 - safely terminates FFmpeg and removes the partial output after cancellation or
   failure;
-- enables **Open output folder** after successful conversion.
+- enables **Open folder** after successful conversion.
 
 The folder converter and MKV tool cannot run at the same time, preventing two
 operations from competing for the same interface state.
@@ -414,7 +425,7 @@ folders and filenames only; it contains no user media or video frames.
 ```sh
 python scripts/test_harness.py
 # Also exercise the actual GUI and a generated-video conversion:
-python scripts/test_harness.py --integration
+python scripts/test_harness.py --integration --formats
 # Restore a disposable damaged native app (on its target operating system):
 python scripts/test_harness.py --package "/path/to/Mediatovideo Converter.app"
 ```

@@ -12,6 +12,9 @@ from pathlib import Path
 def test_harness_main() -> int:
     """Run all test modules; real runtime checks are explicit and time bounded."""
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--formats', action='store_true', help='Exercise every available export format.')
+    parser.add_argument('--ffmpeg-bin', type=Path, help='Video tools directory for the format checks.')
+    parser.add_argument('--mac-store', action='store_true', help='Use Mac Store policy for the format checks.')
     parser.add_argument('--integration', action='store_true', help='Also exercise the actual GUI and video tools.')
     parser.add_argument('--package', type=Path, help='Also restore a disposable damaged native package.')
     args = parser.parse_args()
@@ -25,6 +28,17 @@ def test_harness_main() -> int:
             continue
         suite.addTests(unittest.TestLoader().discover(str(directory)))
     success = unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful()
+    if args.formats:
+        command = [sys.executable, str(root / 'scripts' / 'test_formats.py')]
+        if args.ffmpeg_bin:
+            command.extend(['--ffmpeg-bin', str(args.ffmpeg_bin.resolve())])
+        if args.mac_store:
+            command.append('--mac-store')
+        try:
+            success = (subprocess.run(command, cwd=root, timeout=300).returncode == 0) and success
+        except subprocess.TimeoutExpired:
+            print('Format checks timed out.', file=sys.stderr)
+            success = False
     if args.integration:
         # Run even after unit failures so one module cannot mask integration errors.
         try:

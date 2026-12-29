@@ -6,6 +6,10 @@
 - Bundled runtime and video tools on macOS and Windows. Offline recovery for supported standalone bundles.
 - Store-managed packaging mode and draft distribution metadata.
 
+- Direct file and batch export, resizing, mute, per-source trim and preview.
+- Audio extraction, looping animations, still frames and compatible format lists.
+- Setup guide, destination checks and responsive help site.
+
 ## Store release in progress
 
 - [ ] Confirm distribution rights and preserve exact corresponding source and notices for the packaged third-party binaries.

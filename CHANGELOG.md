@@ -2,6 +2,14 @@
 
 All notable changes to Mediatovideo Converter are recorded here.
 
+## [0.5.0] — 2026-12-30
+
+- Added direct video and audio conversion, per-file trim points, frame previews,
+  batch export, resizing, mute, still frames and animated loops.
+- Added capability-based formats, a setup guide and a safe folder access check.
+- Preserved camera grouping and MKV conversion in the redesigned desktop app.
+- Added offline media builds, native package tests and a responsive help site.
+
 ## [0.4.3] — Store preparation
 
 - Added a store-managed bundle mode with bundled video tools and distributor-managed repair.

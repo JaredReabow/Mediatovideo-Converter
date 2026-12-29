@@ -372,6 +372,14 @@ class BuilderTests(unittest.TestCase):
             )
             self.assertIn("--self-test", payload)
 
+    def test_store_notices_use_real_archive_and_omit_builder_path(self) -> None:
+        """A 9.1 banner points to the upstream 9.1 tarball, with the full kit linked too."""
+        data = {"tools": {"ffmpeg": {"version": "9.1.0", "banner": "ffmpeg version 9.1"}}}
+        notices = build_app.build_app_notices(data, "Store package", Path("/Users/example/vendor"))
+        self.assertIn("ffmpeg-9.1.tar.xz", notices)
+        self.assertIn("support-files", notices)
+        self.assertNotIn("/Users/", notices)
+
     def test_notices_derive_licence_from_build_configuration(self) -> None:
         report = converter_verify_tools(
             "ffmpeg", "ffprobe", runner=fake_tool_runner(configuration="--enable-gpl")

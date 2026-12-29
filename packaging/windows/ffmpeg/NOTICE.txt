@@ -1,0 +1,19 @@
+Mediatovideo Converter 0.5.0 — standalone Windows x64 media tools
+
+FFmpeg 8.1.4 and ffprobe 8.1.4 are compiled under GNU GPL version 2 or
+later, without warranty. See FFMPEG-COPYING.GPLv2, FFMPEG-COPYING.GPLv3
+and FFMPEG-LICENSE.md. These standalone programs use the following libraries.
+
+* x264 0.164.3108+git31e19f9 (GPL version 2 or later). See X264-COPYING.
+* LAME 3.100 MP3 encoding engine (GNU Library GPL version 2 or later).
+  See LAME-COPYING, LAME-LICENSE and https://lame.sourceforge.io/.
+* zlib 1.4 by Jean-loup Gailly and Mark Adler. See ZLIB-LICENSE.
+* libvpx 1.17.0 by the WebM project. See VPX-LICENSE, VPX-PATENTS and VPX-AUTHORS.
+* Opus 1.6.1 by Xiph.Org and contributors. See OPUS-COPYING.
+* Compiler runtime and threading notices appear in LLVM-LICENSE.txt and
+  WINPTHREADS-LICENSE.txt.
+
+The accompanying source package is named
+windows-x64-ffmpeg-8.1.4-static-corresponding-source.tar.xz.
+It includes the unmodified media sources, build and packaging scripts,
+configuration, checksums and build instructions. See README.md for origins.

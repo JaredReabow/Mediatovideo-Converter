@@ -152,3 +152,13 @@ project history.
 
 - Prepared separate packaging for paid macOS, Windows and Linux distribution.
 - Added a store-managed build profile while retaining the standalone bundle path.
+
+## 2026-12-30 — Version 0.5.0
+
+- Moved startup to Convert & trim. The original folder scanner is available
+  on the Camera folders tab. Both use the same destination selection.
+- Added the local descriptor-based export engine, keyboard and timeline
+  trimming, preview, setup and capability checks. A completed copy is
+  verified before publication and existing files remain untouched.
+- Added generated-media coverage, expanded the three platform toolchains,
+  packaged paid app terms with third-party notices and built the help site.

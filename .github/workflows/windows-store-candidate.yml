@@ -1,0 +1,209 @@
+name: Windows Store candidate 0.5.0
+
+on:
+  push:
+    branches: [codex/windows-store-candidate-0.5.0]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-store-candidate-0.5.0-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FFMPEG_RELEASE_TAG: v0.5.0-support-files
+  FFMPEG_ASSET: windows-x64-ffmpeg-8.1.4-static.zip
+  FFMPEG_ZIP_SHA256: 6f7828e0cfddd8d8f7ae625d507c77edd9de8d2186993e7e1d421aff69969739
+  FFMPEG_EXE_SHA256: 99d95a7318e2996122d16e1f67e7f894deb6adfb90e837edc8696944fd973794
+  FFPROBE_EXE_SHA256: 61670e2e79aa76135e0368bd61ae7fc49972fae40358d9393ce4d300025faed2
+  IDENTITY_NAME: ReabowRotors.MediatovideoConverter
+  PUBLISHER: CN=ABA4061C-CC3C-4DD8-830A-ECE6298C8CFB
+  PUBLISHER_DISPLAY_NAME: ReabowRotors
+  BUNDLE: dist/Mediatovideo Converter
+  MSIX_OUT: packaging/windows/out/ReabowRotors.MediatovideoConverter_0.5.0_x64.msix
+
+jobs:
+  native-x64-package:
+    # Restrict manual dispatch too. Only use the standard public-repository runner.
+    if: github.event.repository.private == false && github.ref == 'refs/heads/codex/windows-store-candidate-0.5.0'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Require encrypted artifact transport
+        env:
+          ARTIFACT_PASSWORD: ${{ secrets.WINDOWS_STORE_CANDIDATE_0_5_0_ARTIFACT_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:ARTIFACT_PASSWORD) -or $env:ARTIFACT_PASSWORD.Length -lt 24) {
+            throw "Set WINDOWS_STORE_CANDIDATE_0_5_0_ARTIFACT_PASSWORD to at least 24 characters before launch"
+          }
+          if ($env:PROCESSOR_ARCHITECTURE -ne "AMD64") { throw "Expected a native x64 runner" }
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14.8"
+          architecture: x64
+
+      - name: Install the pinned packager
+        run: python -m pip install "pyinstaller==6.22.3"
+
+      - name: Verify and extract the offline video tools
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download $env:FFMPEG_RELEASE_TAG --repo $env:GITHUB_REPOSITORY --pattern $env:FFMPEG_ASSET --dir $env:RUNNER_TEMP
+          if ($LASTEXITCODE) { throw "Missing support release or media tool ZIP" }
+          $archive = Join-Path $env:RUNNER_TEMP $env:FFMPEG_ASSET
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $env:FFMPEG_ZIP_SHA256) { throw "Unexpected ZIP hash" }
+          $tools = Join-Path $env:RUNNER_TEMP "video_tools"
+          Expand-Archive -LiteralPath $archive -DestinationPath $tools
+          $bin = Join-Path $tools "bin"
+          $expected = @{ "ffmpeg.exe" = $env:FFMPEG_EXE_SHA256; "ffprobe.exe" = $env:FFPROBE_EXE_SHA256 }
+          foreach ($name in $expected.Keys) {
+            if ((Get-FileHash (Join-Path $bin $name) -Algorithm SHA256).Hash -ne $expected[$name]) {
+              throw "Unexpected $name hash"
+            }
+          }
+          # The bundle builder accepts one provider file. Include all upstream notices.
+          $license = Join-Path $env:RUNNER_TEMP "FFMPEG-LICENSE.txt"
+          $sourceName = $env:FFMPEG_ASSET.Replace(".zip", "-corresponding-source.tar.xz")
+          "Corresponding source at $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/$env:FFMPEG_RELEASE_TAG/$sourceName" | Set-Content $license
+          Get-ChildItem -LiteralPath $tools -File | Sort-Object Name | ForEach-Object {
+            "----- $($_.Name) -----" | Add-Content $license
+            Get-Content -Raw -LiteralPath $_.FullName | Add-Content $license
+          }
+          "FFMPEG_BIN=$bin" >> $env:GITHUB_ENV
+          "FFMPEG_LICENSE=$license" >> $env:GITHUB_ENV
+
+      - name: Run regression tests and exercise every supported output format
+        run: python scripts/test_harness.py --formats --ffmpeg-bin "$env:FFMPEG_BIN"
+
+      - name: Exercise the Windows launcher
+        run: ./scripts/test_windows_launcher.ps1
+
+      - name: Build the store-managed x64 bundle
+        run: |
+          python scripts/build_app.py --store-managed --ffmpeg-bin "$env:FFMPEG_BIN" --ffmpeg-license "$env:FFMPEG_LICENSE" --output-dir dist
+
+      - name: Exercise the bundled video tools with seekable stdin
+        run: python packaging/windows/ffmpeg/smoke_windows.py "$env:BUNDLE/_internal/video_tools"
+
+      - name: Run the frozen application self-test with PATH cleared
+        shell: python
+        run: |
+          import json, os, subprocess
+          from pathlib import Path
+          exe = Path(os.environ["BUNDLE"]).resolve() / "Mediatovideo Converter.exe"
+          report = Path(os.environ["RUNNER_TEMP"]) / "selftest.json"
+          result = subprocess.run([exe, "--self-test", "--self-test-report", report],
+                                  timeout=240, env={**os.environ, "PATH": ""})
+          data = json.loads(report.read_text(encoding="utf-8"))
+          if result.returncode or not data["ok"] or not data["frozen"] or data["path"]:
+              raise SystemExit(f"Frozen self-test failed: {data.get('error', result.returncode)}")
+          if data["version"] != "0.5.0" or "AMD64" not in data["python"]:
+              raise SystemExit("Unexpected frozen application version or architecture")
+          print("Frozen GUI and media self-test passed", data["version"], data["python"])
+
+      - name: Capture the frozen main window with PrintWindow
+        timeout-minutes: 3
+        run: |
+          python scripts/ci/capture_windows_app.py --executable "$env:BUNDLE/Mediatovideo Converter.exe" --output "evidence/windows-main.png" --width 1440 --height 900
+
+      - name: Stage and pack the unsigned MSIX
+        run: |
+          python packaging/windows/build_msix.py build --input "$env:BUNDLE" --output "$env:MSIX_OUT" --identity-name "$env:IDENTITY_NAME" --publisher "$env:PUBLISHER" --publisher-display-name "$env:PUBLISHER_DISPLAY_NAME" --architecture x64 --stage-only
+          if ($LASTEXITCODE) { throw "MSIX staging failed" }
+          $stage = [IO.Path]::ChangeExtension($env:MSIX_OUT, ".staging")
+          $sdk = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin\*\x64\makeappx.exe"
+          $makeappx = Get-ChildItem $sdk | Sort-Object FullName | Select-Object -Last 1
+          if (!$makeappx) { throw "Missing x64 Windows SDK MakeAppx" }
+          & $makeappx.FullName pack /d $stage /p $env:MSIX_OUT /h SHA256 /o
+          if ($LASTEXITCODE) { throw "MakeAppx pack failed" }
+
+      - name: Check the actual MSIX identity, payload, architecture and tool hashes
+        shell: python
+        run: |
+          import hashlib, os, struct, zipfile
+          from pathlib import Path
+          from urllib.parse import unquote
+          from xml.etree import ElementTree as ET
+          package = Path(os.environ["MSIX_OUT"])
+          with zipfile.ZipFile(package) as archive:
+              # MakeAppx represents spaces in ZIP entry names as %20.
+              files = {unquote(name).replace(chr(92), "/"): name for name in archive.namelist()}
+              if "AppxSignature.p7x" in files or "_internal/STORE-MANAGED" not in files:
+                  raise SystemExit("Candidate must be unsigned and store managed")
+              manifest = ET.fromstring(archive.read("AppxManifest.xml"))
+              identity = manifest.find("{*}Identity")
+              expected = {"Name": os.environ["IDENTITY_NAME"], "Publisher": os.environ["PUBLISHER"],
+                          "Version": "0.5.0.0", "ProcessorArchitecture": "x64"}
+              if identity is None or any(identity.get(k) != v for k, v in expected.items()):
+                  raise SystemExit("Unexpected MSIX identity")
+              for name, pin in (("Mediatovideo Converter.exe", None),
+                                ("_internal/video_tools/ffmpeg.exe", "FFMPEG_EXE_SHA256"),
+                                ("_internal/video_tools/ffprobe.exe", "FFPROBE_EXE_SHA256")):
+                  data = archive.read(files[name])
+                  offset = struct.unpack_from("<I", data, 0x3C)[0]
+                  if data[:2] != b"MZ" or data[offset:offset+6] != b"PE\0\0\x64\x86":
+                      raise SystemExit(f"Unexpected PE architecture for {name}")
+                  if pin and hashlib.sha256(data).hexdigest() != os.environ[pin]:
+                      raise SystemExit(f"Unexpected tool hash for {name}")
+              if archive.read(files["FFMPEG-LICENSE.txt"]) != Path(os.environ["FFMPEG_LICENSE"]).read_bytes():
+                  raise SystemExit("Missing or altered provider notices")
+          digest = hashlib.sha256(package.read_bytes()).hexdigest()
+          Path("evidence/SHA256SUMS.txt").write_text(f"{digest}  {package.name}\n", encoding="ascii")
+          print("Unsigned MSIX verified", expected, digest)
+
+      - name: Check the unsigned package with Defender where available
+        run: |
+          $scan = "Not scanned. Defender was unavailable or the runner has exclusions."
+          $package = (Resolve-Path $env:MSIX_OUT).Path
+          $detections = @()
+          try {
+            $status = Get-MpComputerStatus -ErrorAction Stop
+            $policy = Get-MpPreference -ErrorAction Stop
+            if ($status.AMServiceEnabled -and $status.AntivirusEnabled -and !$policy.DisableArchiveScanning -and
+                !$policy.ExclusionPath -and !$policy.ExclusionExtension -and !$policy.ExclusionProcess) {
+              $before = @(Get-MpThreatDetection -ErrorAction Stop | Select-Object -ExpandProperty DetectionID)
+              Start-MpScan -ScanType CustomScan -ScanPath $package -ErrorAction Stop
+              $detections = @(Get-MpThreatDetection -ErrorAction Stop | Where-Object { $_.DetectionID -notin $before })
+              $scan = "Defender custom scan completed. New detections: $($detections.Count). Signatures: $($status.AntivirusSignatureVersion)."
+            }
+          } catch {
+            $scan = "Defender scan could not be verified. $($_.Exception.Message)"
+          }
+          $scan | Tee-Object -FilePath evidence/defender.txt
+          $scan >> $env:GITHUB_STEP_SUMMARY
+          if ($detections.Count -gt 0 -or !(Test-Path -LiteralPath $package)) { throw "Defender reported a detection or removed the candidate" }
+
+      - name: Encrypt and test transient MSIX transport
+        env:
+          ARTIFACT_PASSWORD: ${{ secrets.WINDOWS_STORE_CANDIDATE_0_5_0_ARTIFACT_PASSWORD }}
+        run: |
+          $encrypted = "$env:MSIX_OUT.7z"
+          & 7z.exe a -t7z -mx=0 -mhe=on "-p$env:ARTIFACT_PASSWORD" $encrypted $env:MSIX_OUT
+          if ($LASTEXITCODE) { throw "7-Zip encryption failed" }
+          & 7z.exe t "-p$env:ARTIFACT_PASSWORD" $encrypted
+          if ($LASTEXITCODE) { throw "Encrypted archive integrity check failed" }
+          Get-Content evidence/SHA256SUMS.txt >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload encrypted package and validation evidence only
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-msix-encrypted
+          path: |
+            ${{ env.MSIX_OUT }}.7z
+            evidence/SHA256SUMS.txt
+            evidence/windows-main.png
+            evidence/defender.txt
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0

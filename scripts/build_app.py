@@ -169,11 +169,19 @@ def build_app_notices(
     )
     version = str(ffmpeg_entry.get("version") or "")
     if version:
-        lines.append(
-            f"corresponding source: https://ffmpeg.org/releases/ffmpeg-{version}.tar.xz"
-        )
+        # Some official releases omit .0 in their source filename. Mirror
+        # the upstream banner rather than the normalized compatibility tuple.
+        token = str(ffmpeg_entry.get("banner") or "").split()
+        upstream = token[2].split("-")[0] if len(token) >= 3 and token[1] == "version" else version
+        if not upstream.replace(".", "").isdecimal():
+            upstream = version
+        lines.append(f"upstream source: https://ffmpeg.org/releases/ffmpeg-{upstream}.tar.xz")
+        if provider == "Store package":
+            lines.append("Matching media tools, licences and build instructions are available at "
+                         "https://github.com/JaredReabow/Mediatovideo-Converter/releases/tag/"
+                         f"v{APPLICATION_VERSION}-support-files")
     if license_path is not None:
-        lines.append(f"provider licence file packaged as FFMPEG-LICENSE.txt ({license_path})")
+        lines.append("Provider licences are included in FFMPEG-LICENSE.txt.")
     else:
         lines.append("no provider licence file supplied; pass --ffmpeg-license when available")
     lines.append("")
@@ -423,7 +431,8 @@ def build_app_main(
                 file=sys.stderr,
             )
     notices = build_app_notices(
-        tools_report, _build_app_provider(arguments.ffmpeg_bin, ffmpeg), arguments.ffmpeg_license
+        tools_report, "Store package" if arguments.store_managed else _build_app_provider(arguments.ffmpeg_bin, ffmpeg),
+        arguments.ffmpeg_license
     )
     manifest = build_app_manifest(
         arguments.name,
@@ -435,6 +444,11 @@ def build_app_main(
         generated_utc,
     )
     manifest["runtime"] = runtime_report
+    if arguments.store_managed:
+        # Customer-facing metadata should not contain the builder's user name.
+        manifest["build"].pop("python_executable", None)
+        manifest["output"].pop("path", None)
+        manifest["runtime"].pop("python_executable", None)
     manifest["distribution"] = "store" if arguments.store_managed else "standalone"
     # PyInstaller rewrites Mach-O load paths and signatures, so packaged hashes
     # differ legitimately from the inputs. Record both identities explicitly.
@@ -451,6 +465,18 @@ def build_app_main(
 
     if sys.platform == "darwin":
         try:
+            # PyInstaller defaults to 0.0.0. Stamp the local bundle as well as
+            # the later distribution copy so Finder shows the right version.
+            info_path = output_path / "Contents" / "Info.plist"
+            if info_path.is_file():
+                info = plistlib.loads(info_path.read_bytes())
+                info.update(CFBundleShortVersionString=APPLICATION_VERSION,
+                            CFBundleVersion=APPLICATION_VERSION, LSMinimumSystemVersion="13.0")
+                icon_path = REPOSITORY_ROOT / "packaging" / "macos" / "AppIcon.icns"
+                if icon_path.is_file():
+                    shutil.copy2(icon_path, documents_dir / "AppIcon.icns")
+                    info["CFBundleIconFile"] = "AppIcon.icns"
+                info_path.write_bytes(plistlib.dumps(info))
             if not arguments.store_managed:
                 build_app_dialog_helper(output_path)
         except (BuildError, OSError, subprocess.SubprocessError) as error:

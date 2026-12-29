@@ -221,7 +221,7 @@ def load_identity(
         "publisher": "",
         "publisher_display_name": "",
         "display_name": "Mediatovideo Converter",
-        "description": "Convert camera .media clips into videos.",
+        "description": "Preview, trim and convert video and audio files, export still frames and animations, and join camera .media clips.",
         "version": application_version or repository_version(),
         "architecture": "x64",
         "language": "en-us",

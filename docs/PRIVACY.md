@@ -1,10 +1,11 @@
 # Mediatovideo Converter privacy policy
 
-Effective 17 December 2026. This policy covers the packaged desktop application
+Effective 30 December 2026. This policy covers the packaged desktop application
 published by Jared Reabow.
 
 Mediatovideo Converter opens media selected by the user and writes converted
-videos to the selected destination. Media, filenames, and conversion results are
+video, audio, frames and animations to the selected destination. The setup
+guide tests folder access with a short-lived temporary file. Media, filenames, and conversion results are
 processed on the device. The app does not send them to the publisher or to a
 third-party service. The app has no account system, advertising, or analytics.
 

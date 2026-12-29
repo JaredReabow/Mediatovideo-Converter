@@ -37,6 +37,7 @@ from .models import (
     VideoFormat,
 )
 from .scanner import ScanCancelled, scanner_scan
+from .studio_ui import StudioPanel
 
 _GROUPING_LABELS = {
     "One video per day": GroupingMode.DAY,
@@ -552,8 +553,10 @@ class MediaToVideoApp:
         """Set cross-platform window defaults."""
 
         self._root.title(f"Mediatovideo Converter {__version__}")
-        self._root.minsize(760, 720)
-        self._root.geometry("900x780")
+        self._root.minsize(920, 680)
+        width = max(920, min(1280, self._root.winfo_screenwidth() - 60))
+        height = max(680, min(820, self._root.winfo_screenheight() - 90))
+        self._root.geometry(f"{width}x{height}")
         try:
             ttk.Style().theme_use("aqua" if sys.platform == "darwin" else "vista")
         except tk.TclError:
@@ -562,15 +565,22 @@ class MediaToVideoApp:
     def _build_interface(self) -> None:
         """Create all controls and visible progress surfaces."""
 
-        outer = ttk.Frame(self._root, padding=16)
+        # The original folder workflow remains in one pane. Both views use
+        # the same output grant and video tool selection throughout a session.
+        self.studio = StudioPanel(
+            self._root, output=self._output, tools_folder=self._ffmpeg_directory,
+            camera_busy=lambda: bool(self._busy_operation), remux=self._open_mkv_tool,
+            open_folder=self._open_output, log=self._open_diagnostic_log, privacy=self._open_privacy_policy,
+        )
+        outer = ttk.Frame(self.studio.camera_host, padding=(16, 8))
         outer.pack(fill=tk.BOTH, expand=True)
         outer.columnconfigure(0, weight=1)
         outer.rowconfigure(4, weight=1)
 
         title = ttk.Label(
             outer,
-            text="Mediatovideo Converter",
-            font=("TkDefaultFont", 18, "bold"),
+            text="Camera folders",
+            font=("TkDefaultFont", -18, "bold"),
         )
         title.grid(row=0, column=0, sticky="w")
         ttk.Label(
@@ -579,7 +589,7 @@ class MediaToVideoApp:
         ).grid(row=1, column=0, sticky="w", pady=(2, 12))
 
         label = "Folders" if distribution_store_managed() else "Folders and FFmpeg"
-        paths = ttk.LabelFrame(outer, text=label, padding=10)
+        paths = ttk.LabelFrame(outer, text=label, padding=(8, 4))
         paths.grid(row=2, column=0, sticky="ew")
         paths.columnconfigure(1, weight=1)
         self._add_path_row(paths, 0, "Source", self._source, self._choose_source)
@@ -594,15 +604,16 @@ class MediaToVideoApp:
                 optional=True,
             )
 
-        options = ttk.LabelFrame(outer, text="Conversion options", padding=10)
-        options.grid(row=3, column=0, sticky="ew", pady=(10, 0))
-        options.columnconfigure(1, weight=1)
+        options = ttk.LabelFrame(outer, text="Conversion options", padding=(8, 4))
+        options.grid(row=3, column=0, sticky="ew", pady=(6, 0))
+        for column in (1, 3):
+            options.columnconfigure(column, weight=1, uniform="camera")
         self._add_combo(options, 0, "Grouping", self._grouping, _GROUPING_LABELS)
         self._add_combo(options, 1, "Output layout", self._layout, _LAYOUT_LABELS)
         self._add_combo(options, 2, "Video format", self._format, _FORMAT_LABELS)
         self._add_combo(options, 3, "File naming", self._naming, _NAMING_LABELS)
 
-        middle = ttk.Panedwindow(outer, orient=tk.VERTICAL)
+        middle = ttk.Panedwindow(outer, orient=tk.HORIZONTAL)
         middle.grid(row=4, column=0, sticky="nsew", pady=(10, 0))
 
         preview_frame = ttk.LabelFrame(middle, text="Scan results", padding=8)
@@ -626,8 +637,8 @@ class MediaToVideoApp:
         self._groups_table.heading("date", text="Date / folder")
         self._groups_table.heading("category", text="Category")
         self._groups_table.heading("clips", text="Clips")
-        self._groups_table.column("date", width=260)
-        self._groups_table.column("category", width=260)
+        self._groups_table.column("date", width=130, minwidth=90)
+        self._groups_table.column("category", width=130, minwidth=65)
         self._groups_table.column("clips", width=70, anchor=tk.E)
         self._groups_table.grid(row=1, column=0, sticky="nsew")
         preview_scroll = ttk.Scrollbar(
@@ -653,7 +664,9 @@ class MediaToVideoApp:
             progress_frame, mode="determinate", maximum=100
         )
         self._current_progress.grid(row=3, column=0, sticky="ew", pady=(4, 7))
-        self._log = tk.Text(progress_frame, height=7, wrap="word", state=tk.DISABLED)
+        self._log = tk.Text(progress_frame, height=5, width=35, wrap="word", state=tk.DISABLED,
+                            background="#171f2c", foreground="#dce8fc", relief="flat",
+                            insertbackground="#70b7ff", highlightthickness=0)
         self._log.grid(row=4, column=0, sticky="nsew")
         progress_frame.rowconfigure(4, weight=1)
         log_scroll = ttk.Scrollbar(
@@ -682,11 +695,11 @@ class MediaToVideoApp:
         )
         self._cancel_button.grid(row=0, column=2)
         self._mkv_button = ttk.Button(
-            controls, text="MKV → MP4 tool", command=self._open_mkv_tool
+            controls, text="MKV → MP4", command=self._open_mkv_tool
         )
         self._mkv_button.grid(row=0, column=4, padx=(8, 0))
         ttk.Button(
-            controls, text="Open output folder", command=self._open_output
+            controls, text="Open folder", command=self._open_output
         ).grid(row=0, column=5, padx=(8, 0))
         ttk.Button(
             controls, text="Open diagnostic log", command=self._open_diagnostic_log
@@ -750,15 +763,13 @@ class MediaToVideoApp:
     ) -> None:
         """Add a read-only option selector."""
 
+        col = (row % 2) * 2
         ttk.Label(parent, text=label).grid(
-            row=row, column=0, sticky="w", padx=(0, 8), pady=3
+            row=row // 2, column=col, sticky="w", padx=(8 if col else 0, 8), pady=2
         )
         ttk.Combobox(
-            parent,
-            textvariable=variable,
-            values=tuple(choices),
-            state="readonly",
-        ).grid(row=row, column=1, sticky="ew", pady=3)
+            parent, textvariable=variable, values=tuple(choices), state="readonly", width=24,
+        ).grid(row=row // 2, column=col + 1, sticky="ew", pady=2)
 
     def _choose_source(self) -> None:
         """Choose a source folder and visibly acknowledge the action."""
@@ -829,6 +840,9 @@ class MediaToVideoApp:
 
         if self._busy_operation:
             self._status.set(f"Already busy with {self._busy_operation}.")
+            return
+        if not self._source.get().strip():
+            self._show_input_error("Choose a camera folder.", "Select the folder containing the dated .media files.")
             return
         source = Path(self._source.get().strip()).expanduser()
         if not source.is_dir():
@@ -1208,9 +1222,8 @@ class MediaToVideoApp:
         if self._ready_announced or not self._interface_is_drawn():
             return
         self._ready_announced = True
-        self._status.set(
-            "Application should be running now. Choose a source folder; open diagnostic log for help."
-        )
+        self._status.set("Choose a source folder, then scan it." if hasattr(self, "studio")
+                         else "Application should be running now. Choose a source folder.")
         path = _diagnostics_log_path()
         recovery = _diagnostics_recovery_text()
         self._append_log(_READY_MESSAGE, mirror=False)
@@ -1242,7 +1255,8 @@ class MediaToVideoApp:
         """True once the real window and its main controls are on screen."""
 
         try:
-            return bool(self._root.winfo_viewable()) and self._scan_button.winfo_width() > 1
+            control = self.studio.add_button if hasattr(self, "studio") else self._scan_button
+            return bool(self._root.winfo_viewable()) and control.winfo_width() > 1
         except tk.TclError:
             return False
 
@@ -1292,6 +1306,8 @@ class MediaToVideoApp:
             f"{self._busy_operation.capitalize()} is still running. Cancel and exit?",
         ):
             self._status.set(f"Continuing {self._busy_operation}.")
+            return
+        if hasattr(self, "studio") and not self.studio.studio_close():
             return
         if self._busy_operation:
             self._cancel_event.set()
