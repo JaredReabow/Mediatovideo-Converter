@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 800 560" width="800" height="560">
+  <title>Trimming a sunset at the headland</title>
+  <desc>Gold handles mark a selection from a filmstrip of a lighthouse, sailing boat and setting sun.</desc>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#1d428d"/><stop offset=".42" stop-color="#658adc"/>
+      <stop offset=".69" stop-color="#ec9e8c"/><stop offset=".88" stop-color="#ffc575"/><stop offset="1" stop-color="#ff9455"/>
+    </linearGradient>
+    <radialGradient id="haze">
+      <stop stop-color="#ffdc74"/><stop offset=".39" stop-color="#ffb456" stop-opacity=".72"/>
+      <stop offset="1" stop-color="#ff8852" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sea" x2="0" y2="1">
+      <stop stop-color="#fa9771"/><stop offset=".22" stop-color="#927dbc"/>
+      <stop offset=".6" stop-color="#396cbd"/><stop offset="1" stop-color="#183468"/>
+    </linearGradient>
+    <linearGradient id="light" x2="0" y2="1">
+      <stop stop-color="#ffffc3"/><stop offset="1" stop-color="#ff9673"/>
+    </linearGradient>
+    <linearGradient id="headland" x2=".8" y2=".9">
+      <stop stop-color="#172f65"/><stop offset="1" stop-color="#091936"/>
+    </linearGradient>
+    <clipPath id="frame"><rect x="38" y="8" width="724" height="448" rx="16"/></clipPath>
+    <g id="scene">
+      <rect width="800" height="282" fill="url(#sky)"/>
+      <ellipse cx="486" cy="246" rx="250" ry="206" fill="url(#haze)"/>
+      <path fill="#bbd7ff" opacity=".7" d="M290 40h2v2h-2zM132 93h2v2h-2zM399 64h2v2h-2zM663 35h2v2h-2zM585 84h2v2h-2zM210 63h2v2h-2z"/>
+      <path fill="#ffc3a2" opacity=".56" d="M0 113l145 12 23 6 79 9-122-4 42 7L0 139zm60 46 196 17-74-3 21 5L0 171zm740-67-158 20-37 10-94 11 132-9-25 4 182-10zm-124 67-127 12 142-4-24 5 133-6v-18z"/>
+      <path fill="#ffd69c" d="M287 202l97 5-29 2zm301 2 83-9 86 2-152 9zm-404-13 40 4-66-2zM370 159l48 3-23 1z"/>
+      <circle cx="486" cy="232" r="60" fill="#fff4bd"/>
+      <path fill="#ffba69" d="M362 246l159 4-81 3zm153-17 98-4-36 5-49 1zm-66 33 137-5-22 6z"/>
+      <path fill="none" stroke="#24396a" stroke-linecap="round" stroke-width="2.4" d="M315 103q8-2 16 4 4-9 15-11m-51 31q5-2 11 2 4-6 10-6m35 1q4-1 10 3 4-7 8-7"/>
+      <path fill="#c67378" d="M0 220l180 6 55 13 17-3 85 22 52 7 45 17H0zm800-14-127 21-15 8-25 2-34 14-40 6-20 15-35 10h296z"/>
+      <path fill="#825d87" d="M0 224l159 13 115 13 24 12 14-1 21 9 41 5 9 7H0zm800-4-72 6-34 13-22-1-24 9-10 12-29 2-26 10-17 11h234z"/>
+      <path fill="#4b4c81" d="M800 210l-75 38-24 2-4 6-27 5-4 7-52 14h186z"/>
+      <path fill="url(#sea)" d="M0 280h800v176H0z"/>
+      <path fill="#ff9f77" opacity=".58" d="M357 280h214l-76 5 75 3-58 5 38 5-65 8 71 4-80 9 47 10-54 3 40 7-126 3 60-9-46-5 70-10-48-6 42-6-84-6 49-4-39-4 43-5z"/>
+      <path fill="url(#light)" d="M408 280h152l-67 4 51 3-91 4 57 1 13 3-78 1 39 2-56 4 81-1-30 4 69 2-75 5-16-2-34 3 21-5-36-1 57-4-65 1 27-6-64-3 46-3-5-2 34-3-76-2zm37 36h79l-45 3-28 5-31-1 48-5zm-37 14 92-2 32 2-83 2zm8 8 67-1-31 5-51-2zm64 11 33-2 19 2zm-87 7 57-3-17 5zm65 11 42-2 35 1-57 3zm-74 10 64-3-11 4z"/>
+      <path fill="#ffd7a4" opacity=".8" d="M312 288h43l-24 2zm249 1h50l-29 2zm-253 19 64-2-31 4zm-39 19 73-2-27 3zm251-9 42-1-16 3zm-169 22 30-1-13 3zm258-39 130-4-54 4zm-33 62 68-4-19 4zm-33-42h26l-9 2z"/>
+      <path fill="#24488e" d="M0 362l225-4-15 6 128 4-103 5 26 6 52 3-140 9 18 8H0zm800-48-113 17 55-1-81 9 70 2-132 20 98-5-68 14 171 4z"/>
+      <path fill="#163167" d="M800 353l-83 9-65 16-169 17 108-2-88 16-76 5-92-8-62 3-73-16L0 383v73h800z"/>
+      <!-- The headland and light station -->
+      <path fill="#28447c" d="M0 196l58 19 11 13 50 3 49 10 53-8 41 19 21 3 13 10 21 7 7 13 40 19H0z"/>
+      <path fill="#091936" d="M170 216l8-76h18l10 76zm-1-75h36v5h-36zm6-6v-16h24v16z"/>
+      <path fill="#ffe0ad" d="M187 146h8l7 65h-15zm-2-24h10v12h-10z"/>
+      <path fill="#cf635b" d="M178 164h19l1 10h-21zm-4 26h26l1 9h-28z"/>
+      <path fill="#142c59" d="M170 119l17-14 17 14zm-39 86 17-12h13l13 12v17h-43z"/>
+      <path fill="#f3af84" d="M148 205h23v9h-23z"/>
+      <path fill="none" stroke="#091936" stroke-width="2" d="M187 107V95m-17 46v-6h34v6m-29-6v6m6-6v6m12-6v6m6-6v6"/>
+      <path fill="url(#headland)" d="M0 176l67 27 14-5 13 13 53-2 22 4 27-4 28 7 10 14 11 1 14 42 15 3 14 24 14 6 14 16 32 17 27 15-375-2z"/>
+      <path fill="#3a5385" d="M196 209l28 7 10 14 11 1 14 42-9-9-16-30-12-4-13-14zm78 67 14 24 14 6 14 16-11-3-20-16z"/>
+      <path fill="#091834" d="M0 274l55-2 45 22 18 2 20 16 18 3 21 18 15 7 10 23 63 21 14 13 77 13 38 22 51 24H0zm800 95-27 7-12 18-29-7-19 4-11 9-43 10-12 17-65 12-23 17h241z"/>
+      <!-- A small yacht with the sun behind its sails -->
+      <path fill="#11254e" d="M547 346h64l-10 9h-44zm31-55h2v56h-2zm-4 9v43h-23z"/>
+      <path fill="#ffe3b6" d="M582 293l26 49h-26z"/>
+      <path fill="#152d60" opacity=".65" d="M551 357h58l-28 3zm8 5h39l-19 2zm14 7h21l-13 2z"/>
+    </g>
+    <pattern id="film" patternUnits="userSpaceOnUse" x="4" y="432" width="88" height="72">
+      <use xlink:href="#scene" transform="translate(-18 0) scale(.158)"/>
+      <path stroke="#101825" stroke-width="3" d="M0 0v72"/>
+    </pattern>
+    <pattern id="ticks" patternUnits="userSpaceOnUse" x="4" y="409" width="44" height="15">
+      <path stroke="#c3d6ed" stroke-width="1.4" d="M0 0v11m11-4v4m11-4v4m11-4v4"/>
+    </pattern>
+  </defs>
+  <g clip-path="url(#frame)"><use xlink:href="#scene"/></g>
+  <rect x="4" y="432" width="792" height="72" rx="7" fill="url(#film)"/>
+  <path fill="#071120" fill-opacity=".74" d="M4 432h176v72H4zm616 0h176v72H620z"/>
+  <path fill="url(#ticks)" d="M42 409h716v12H42z"/>
+  <rect x="178" y="430" width="444" height="76" rx="6" stroke="#ffcf6a" stroke-width="4" fill="none"/>
+  <rect x="172" y="426" width="19" height="84" rx="5" fill="#ffcf6a"/>
+  <rect x="609" y="426" width="19" height="84" rx="5" fill="#ffcf6a"/>
+  <path stroke="#091731" stroke-width="3" stroke-linecap="round" d="M181.5 459v18m437-18v18"/>
+  <path fill="#fff" d="M439 403h22v9l-9 9v95h-4v-95l-9-9z"/>
+  <g font-family="Menlo,Consolas,monospace" fill="#ffcf6a" font-size="20">
+    <text x="180" y="545">00:08</text><text x="620" y="545" text-anchor="end">00:28</text>
+  </g>
+</svg>
