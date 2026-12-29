@@ -196,6 +196,26 @@ def _write_png(path: Path, width: int, height: int, rgba: bytes) -> None:
     path.write_bytes(payload)
 
 
+def _desktop_frame(rgba: bytes, width: int, height: int,
+                   requested_width: int, requested_height: int) -> tuple[int, int, bytes]:
+    """Keep the app pixel-for-pixel when Windows caps a window to a small virtual desktop."""
+    if min(width, height) < 1 or len(rgba) != width * height * 4:
+        raise ValueError("Incomplete capture")
+    canvas_width = max(width, requested_width)
+    canvas_height = max(height, requested_height)
+    if (canvas_width, canvas_height) == (width, height):
+        return width, height, rgba
+
+    left = (canvas_width - width) // 2
+    top = (canvas_height - height) // 2
+    canvas = bytearray((24, 33, 48, 255)) * (canvas_width * canvas_height)
+    stride = width * 4
+    for row in range(height):
+        start = ((top + row) * canvas_width + left) * 4
+        canvas[start:start + stride] = rgba[row * stride:(row + 1) * stride]
+    return canvas_width, canvas_height, bytes(canvas)
+
+
 def _validate_pixels(rgba: bytes, width: int, height: int) -> tuple[int, float]:
     """Reject wholly blank captures using sampled colour diversity."""
     colors: set[tuple[int, int, int]] = set()
@@ -278,10 +298,8 @@ def capture(executable: Path, output: Path, width: int, height: int, timeout: fl
             raise RuntimeError("GetWindowRect failed after sizing")
         actual_width = rect.right - rect.left
         actual_height = rect.bottom - rect.top
-        if actual_width < width or actual_height < height:
-            raise RuntimeError(
-                f"Window is {actual_width}x{actual_height}, expected at least {width}x{height}"
-            )
+        if actual_width < 900 or actual_height < 650:
+            raise RuntimeError(f"Window too small for the editor: {actual_width}x{actual_height}")
 
         # Recheck ownership after resizing so a recycled HWND cannot be captured.
         owner = wintypes.DWORD()
@@ -290,7 +308,8 @@ def capture(executable: Path, output: Path, width: int, height: int, timeout: fl
             raise RuntimeError("The main window changed before capture")
         rgba = _read_window_pixels(user32, gdi32, hwnd, actual_width, actual_height)
         unique, ratio = _validate_pixels(rgba, actual_width, actual_height)
-        _write_png(output, actual_width, actual_height, rgba)
+        # Validate the raw app before adding any background so blank captures still fail.
+        _write_png(output, *_desktop_frame(rgba, actual_width, actual_height, width, height))
         digest = hashlib.sha256(output.read_bytes()).hexdigest()
         print(f"WINDOW_TITLE={title}")
         print(f"WINDOW_HWND=0x{hwnd:X}")

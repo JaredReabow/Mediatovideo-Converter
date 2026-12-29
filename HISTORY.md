@@ -162,3 +162,7 @@ project history.
   verified before publication and existing files remain untouched.
 - Added generated-media coverage, expanded the three platform toolchains,
   packaged paid app terms with third-party notices and built the help site.
+
+### Windows screenshot verification for 0.5.0
+
+- Keep the complete native window at its real size on small hosted displays. Validate the raw capture before centring it on the Store canvas. This only affects release tooling.
