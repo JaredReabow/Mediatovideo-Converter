@@ -166,3 +166,11 @@ project history.
 ### Windows screenshot verification for 0.5.0
 
 - Keep the complete native window at its real size on small hosted displays. Validate the raw capture before centring it on the Store canvas. This only affects release tooling.
+
+### Windows Defender verification for 0.5.0
+
+- Scanned the checksum-verified x64 MSIX and its extracted payload in the
+  Windows 11 VM on 2026-12-30. Microsoft Defender reported no threats and
+  returned exit code 0. The package checksum was unchanged after scanning.
+- The hosted Windows runner skipped its Defender scan because its environment
+  did not meet the scan checks. Store signing and submission are pending.

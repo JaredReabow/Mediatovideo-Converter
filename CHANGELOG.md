@@ -9,6 +9,7 @@ All notable changes to Mediatovideo Converter are recorded here.
 - Added capability-based formats, a setup guide and a safe folder access check.
 - Preserved camera grouping and MKV conversion in the redesigned desktop app.
 - Added offline media builds, native package tests and a responsive help site.
+- Verified the Windows package and its extracted files with Microsoft Defender in a Windows 11 VM.
 
 ## [0.4.3] — Store preparation
 
