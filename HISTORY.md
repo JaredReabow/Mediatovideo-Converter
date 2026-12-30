@@ -174,3 +174,8 @@ project history.
   returned exit code 0. The package checksum was unchanged after scanning.
 - The hosted Windows runner skipped its Defender scan because its environment
   did not meet the scan checks. Store signing and submission are pending.
+
+### Ubuntu release and product site, 2026-12-30
+
+- Published version 0.5.0 for Ubuntu 24.04 x64 on [itch.io](https://jaredreabow.itch.io/mediatovideo-converter) at a minimum of US$1.35. Verified the public listing and guest checkout identify the correct archive and price. No purchase was made.
+- Linked the listing and [corresponding FFmpeg sources](https://github.com/JaredReabow/Mediatovideo-Converter/releases/tag/v0.5.0-support-files) from the product site. Mac and Windows remain marked as upcoming until their store listings can be verified publicly.

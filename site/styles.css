@@ -111,6 +111,10 @@ dl div + div, details + details { border-top: 1px solid #334358; }
 dd { text-align: right; }
 dt small { color: var(--text); font-size: .95rem; font-weight: 400; margin-left: .3em; }
 .editions dd { color: var(--gold); font-size: .92rem; }
+.editions .available-edition { align-items: flex-start; }
+.available-edition dd { display: grid; gap: .45rem; justify-items: end; margin: 0; }
+.store-link { color: var(--gold); font-weight: 700; text-decoration-thickness: 1px; }
+.source-link { font-size: .83rem; }
 ol { padding-left: 2rem; }
 li { padding-left: .65rem; }
 li + li { margin-top: 1.25rem; }

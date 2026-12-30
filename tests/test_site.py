@@ -74,7 +74,12 @@ class SiteTests(unittest.TestCase):
                     self.assertGreater(target.stat().st_size, 0)
                 else:
                     self.assertTrue(url.fragment, value)
-        self.assertEqual(external, {REPO, REPO + "/issues"})
+        self.assertEqual(external, {
+            REPO,
+            REPO + "/issues",
+            REPO + "/releases/tag/v0.5.0-support-files",
+            "https://jaredreabow.itch.io/mediatovideo-converter",
+        })
 
     def test_no_remote_dependencies_or_scripts(self):
         self.assertFalse({"script", "iframe", "object", "embed", "base", "form"} & set(self.tags))
@@ -98,10 +103,16 @@ class SiteTests(unittest.TestCase):
                         self.assertIn(ref[1:], ids)
 
     def test_release_and_purchase_status(self):
-        for os in ("macOS 13+ Apple silicon", "Windows 10 or 11 x64", "Ubuntu 24.04 x64"):
-            self.assertIn(os + " Upcoming", self.copy)
-        self.assertIn("About AUD $2", self.copy)
+        self.assertIn("macOS 13+ Apple silicon Upcoming", self.copy)
+        self.assertIn("Windows 10 or 11 x64 Upcoming", self.copy)
+        self.assertIn("Ubuntu 24.04 x64 Available now · US$1.35+", self.copy)
+        self.assertIn("Ubuntu edition is a one-time purchase on itch.io, with a US$1.35 minimum", self.copy)
+        self.assertIn("about A$2", self.copy)
         self.assertIn("one-time purchase", self.copy)
+        self.assertNotIn("Coming to macOS, Windows and Ubuntu", self.copy)
+        links = {attrs.get("href") for tag, attrs in self.page.tags if tag == "a"}
+        self.assertIn("https://jaredreabow.itch.io/mediatovideo-converter", links)
+        self.assertIn(REPO + "/releases/tag/v0.5.0-support-files", links)
 
     def test_customer_guidance(self):
         for topic in ("preview frame", "Export all", ".media", "MKV", "MP4", "Audio",

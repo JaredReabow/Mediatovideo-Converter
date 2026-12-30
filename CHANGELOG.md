@@ -4,6 +4,7 @@ All notable changes to Mediatovideo Converter are recorded here.
 
 ## [0.5.0] — 2026-12-30
 
+- Released [Ubuntu 24.04 x64 on itch.io](https://jaredreabow.itch.io/mediatovideo-converter) and added purchase and source links to the product site.
 - Added direct video and audio conversion, per-file trim points, frame previews,
   batch export, resizing, mute, still frames and animated loops.
 - Added capability-based formats, a setup guide and a safe folder access check.
