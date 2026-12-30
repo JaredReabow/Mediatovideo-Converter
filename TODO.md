@@ -4,7 +4,7 @@
 
 - Camera folder scanning, grouping, MKV and MP4 output, standalone MKV conversion, progress and cancellation.
 - Bundled runtime and video tools on macOS and Windows. Offline recovery for supported standalone bundles.
-- Store-managed packaging mode and draft distribution metadata.
+- Store-managed packaging and distribution metadata.
 
 - Direct file and batch export, resizing, mute, per-source trim and preview.
 - Audio extraction, looping animations, still frames and compatible format lists.
@@ -17,5 +17,7 @@
 - [ ] Package, install, scan and exercise the Windows MSIX on a clean Windows system.
 - [x] Build and exercise the native Linux archive on its declared x64 baseline.
 - [x] Publish the paid Linux build and verify the public page and guest checkout.
-- [ ] Verify Australian base price and equivalent storefront tiers after obtaining the product identities.
+- [x] Verify the Australian prices for Apple and Microsoft and the US dollar price on itch.io.
+- [x] Submit macOS 0.5.0 build 3 and Windows 0.5.0.0 x64 for store review.
+- [ ] Confirm public Apple and Microsoft storefront availability after review.
 - [ ] Validate storefront-origin installs after approval.

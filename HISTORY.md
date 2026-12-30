@@ -179,3 +179,9 @@ project history.
 
 - Published version 0.5.0 for Ubuntu 24.04 x64 on [itch.io](https://jaredreabow.itch.io/mediatovideo-converter) at a minimum of US$1.35. Verified the public listing and guest checkout identify the correct archive and price. No purchase was made.
 - Linked the listing and [corresponding FFmpeg sources](https://github.com/JaredReabow/Mediatovideo-Converter/releases/tag/v0.5.0-support-files) from the product site. Mac and Windows remain marked as upcoming until their store listings can be verified publicly.
+
+### Store submissions for 0.5.0, 2026-12-30
+
+- Apple accepted macOS build 3 into the review queue. Its Australian price is A$1.99. The initial launch covers 173 storefronts and excludes France and China mainland.
+- Microsoft validated the Windows x64 package and accepted the submission for certification at an Australian base price of A$2.10. Both stores are set to publish automatically after approval.
+- The release source and the product site are versioned together. The corresponding media-tool sources and Linux archive checksum are available in the public support release.

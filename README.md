@@ -44,10 +44,10 @@ by frame rate, encoder delay and container timestamps.
 
 ## Installation
 
-See the [website](https://jaredreabow.github.io/Mediatovideo-Converter/#platforms)
-for current availability. Target platforms are Apple silicon running macOS
-13 or later, Windows x64 and Ubuntu 24.04 x64. Each paid edition is intended
-to cost about AUD $2, subject to regional pricing. The store packages include
+[Get the Ubuntu 24.04 x64 edition on itch.io](https://jaredreabow.itch.io/mediatovideo-converter)
+for US$1.35 or more. The [product site](https://jaredreabow.github.io/Mediatovideo-Converter/#platforms)
+lists availability for macOS 13 or later on Apple silicon and Windows x64.
+Each edition costs about A$2, subject to regional pricing. The store packages include
 Python, Tk and offline media tools. Store updates and repair go through the
 distributor. Keep the [licence](LICENSE.txt) and third-party notices with
 the app. [Media tool sources and build instructions](https://github.com/JaredReabow/Mediatovideo-Converter/releases/tag/v0.5.0-support-files)
