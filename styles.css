@@ -90,6 +90,10 @@ main { background: radial-gradient(ellipse 55% 38rem at 76% 11rem, #16284b, tran
 h1 + p { font-size: clamp(1.06rem, 1.36vw, 1.25rem); max-width: 43ch; line-height: 1.55; margin: 1.45rem 0 1.9rem; }
 .button { gap: 1.8rem; }
 .button span { font-size: 1.3rem; line-height: 1; }
+.purchase-links { display: flex; flex-wrap: wrap; gap: .65rem; }
+.purchase-links .button { gap: .75rem; padding: .75rem 1rem; font-size: .93rem; }
+.purchase-links .secondary { background: transparent; color: var(--paper); border: 1px solid #506682; }
+.purchase-links .secondary:hover { background: #1a2940; color: var(--gold); }
 .soon { font-size: .9rem; margin-top: .8rem; }
 .features {
   border-block: 1px solid var(--line);
@@ -152,6 +156,8 @@ footer { padding-block: 1.75rem; font-size: .93rem; }
   .features h2 { margin-top: .2rem; }
   .features p { margin-top: .45rem; }
   .hero { padding-top: 2.6rem; }
+  .editions .available-edition { display: grid; grid-template-columns: minmax(0, 1fr); gap: .4rem; }
+  .available-edition dd { justify-items: start; }
   .soon, footer { font-size: .83rem; }
   footer { flex-wrap: wrap; }
 }
