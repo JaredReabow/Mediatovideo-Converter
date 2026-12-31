@@ -4,6 +4,7 @@ All notable changes to Mediatovideo Converter are recorded here.
 
 ## [0.5.0] — 2026-12-30
 
+- Released [Windows x64 on the Microsoft Store](https://apps.microsoft.com/detail/9nf5wrhr0t4l) on 31 December 2026.
 - Submitted macOS build 3 and the Windows x64 package to their stores for review.
 - Released [Ubuntu 24.04 x64 on itch.io](https://jaredreabow.itch.io/mediatovideo-converter) and added purchase and source links to the product site.
 - Added direct video and audio conversion, per-file trim points, frame previews,

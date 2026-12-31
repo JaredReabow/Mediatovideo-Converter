@@ -79,6 +79,7 @@ class SiteTests(unittest.TestCase):
             REPO + "/issues",
             REPO + "/releases/tag/v0.5.0-support-files",
             "https://jaredreabow.itch.io/mediatovideo-converter",
+            "https://apps.microsoft.com/detail/9nf5wrhr0t4l",
         })
 
     def test_no_remote_dependencies_or_scripts(self):
@@ -104,14 +105,19 @@ class SiteTests(unittest.TestCase):
 
     def test_release_and_purchase_status(self):
         self.assertIn("macOS 13+ Apple silicon Upcoming", self.copy)
-        self.assertIn("Windows 10 or 11 x64 Upcoming", self.copy)
+        self.assertIn("Windows 10 or 11 x64 Available · A$2.10 in Australia", self.copy)
         self.assertIn("Ubuntu 24.04 x64 Available now · US$1.35+", self.copy)
-        self.assertIn("Ubuntu edition is a one-time purchase on itch.io, with a US$1.35 minimum", self.copy)
-        self.assertIn("about A$2", self.copy)
+        self.assertIn("Get for Windows · A$2.10", self.copy)
+        self.assertIn("Get for Linux · US$1.35+", self.copy)
+        self.assertIn("Both editions are one-time purchases", self.copy)
+        self.assertIn("In Australia, Windows is A$2.10 on the Microsoft Store", self.copy)
+        self.assertIn("Linux starts at US$1.35 on itch.io", self.copy)
+        self.assertIn("Prices may vary by region", self.copy)
         self.assertIn("one-time purchase", self.copy)
         self.assertNotIn("Coming to macOS, Windows and Ubuntu", self.copy)
         links = {attrs.get("href") for tag, attrs in self.page.tags if tag == "a"}
         self.assertIn("https://jaredreabow.itch.io/mediatovideo-converter", links)
+        self.assertIn("https://apps.microsoft.com/detail/9nf5wrhr0t4l", links)
         self.assertIn(REPO + "/releases/tag/v0.5.0-support-files", links)
 
     def test_customer_guidance(self):

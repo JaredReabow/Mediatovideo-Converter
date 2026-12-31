@@ -19,5 +19,6 @@
 - [x] Publish the paid Linux build and verify the public page and guest checkout.
 - [x] Verify the Australian prices for Apple and Microsoft and the US dollar price on itch.io.
 - [x] Submit macOS 0.5.0 build 3 and Windows 0.5.0.0 x64 for store review.
-- [ ] Confirm public Apple and Microsoft storefront availability after review.
+- [x] Confirm public Windows availability and pricing on the Microsoft Store.
+- [ ] Confirm public Mac App Store availability after review.
 - [ ] Validate storefront-origin installs after approval.

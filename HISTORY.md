@@ -185,3 +185,8 @@ project history.
 - Apple accepted macOS build 3 into the review queue. Its Australian price is A$1.99. The initial launch covers 173 storefronts and excludes France and China mainland.
 - Microsoft validated the Windows x64 package and accepted the submission for certification at an Australian base price of A$2.10. Both stores are set to publish automatically after approval.
 - The release source and the product site are versioned together. The corresponding media-tool sources and Linux archive checksum are available in the public support release.
+
+### Microsoft Store release of 0.5.0, 2026-12-31
+
+- Microsoft confirmed the Windows x64 edition is available. The [public listing](https://apps.microsoft.com/detail/9nf5wrhr0t4l) identifies ReabowRotors as publisher and offers the app for A$2.10 in Australia.
+- Updated the product site and installation guide with the Microsoft Store link. Storefront verification did not include a purchase or a Store-origin install.
