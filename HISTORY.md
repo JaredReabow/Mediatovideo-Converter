@@ -195,3 +195,9 @@ project history.
 
 - Added a supplemental, version-labelled notice file for runtime components observed in the installed macOS 0.5.0 sandbox build and an optional builder input to stage a caller-verified notice file. The inventory remains partial.
 - The submitted Mac build and live Windows and Linux packages have not been changed. Verify each final package and its bundled dependency notices before building and submitting a maintenance release.
+
+### Runtime provenance investigation for 0.5.1
+
+- The Windows 0.5.0 native build log identifies Python 3.14.8 and PyInstaller 6.22.3 and lists the packaged native libraries. Its build artifact has expired. Upstream CPython dependency versions are candidate provenance and must be checked against the delivered MSIX.
+- The retained Linux 0.5.0 build record identifies Python 3.14.11, PyInstaller 6.22.3 and Tk 8.6. Exact bundled native library versions and notices still require inspection of the published archive.
+- The Linux archive remains available through the publisher dashboard. Verify it against the published SHA-256 before using it as release evidence.
