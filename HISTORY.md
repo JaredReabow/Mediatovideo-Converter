@@ -252,3 +252,4 @@ project history.
 
 - Prepared an isolated QA probe to verify the SDK runtime framework signature and compare its exports with packaged native imports. A static result cannot replace an installed-package test.
 - Replaced an unavailable Windows signer lookup with validation of the actual APPX CMS signer in addition to SignTool; native verification remains pending.
+- Added sanitised stage-specific diagnostics for the unavailable signer check without relaxing trust requirements.

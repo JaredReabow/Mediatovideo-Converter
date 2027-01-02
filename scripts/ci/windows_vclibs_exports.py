@@ -33,58 +33,84 @@ class WindowsVCLibsEvidenceError(ValueError):
     """A safe, path-free reason why the evidence cannot support a match."""
 
 
-def windows_vclibs_signature(package: Path, program_files_x86: Path, publisher: str) -> str:
-    """Verify package trust and compare its signer subject with the SDK publisher."""
+def windows_vclibs_signature(package: Path, program_files_x86: Path, publisher: str) -> tuple[str, dict]:
+    """Verify trust and expose only fixed diagnostic stages and byte counts."""
 
+    diag = {"stage": "signtool-discovery", "signtool_exit_code": None, "powershell_exit_code": None,
+            "stdin_bytes_expected": None, "stdin_bytes_received": None}
     root = program_files_x86 / "Windows Kits" / "10" / "bin"
     try:
         candidates = [p for p in root.glob("*/x64/signtool.exe")
                       if re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", p.parent.parent.name) and p.is_file()]
         if not candidates:
-            return "signtool-unavailable"
+            return "signtool-unavailable", diag
         tool = max(candidates, key=lambda p: tuple(int(n) for n in p.parent.parent.name.split(".")))
+        diag["stage"] = "signtool-startup"
         result = subprocess.run([str(tool), "verify", "/pa", str(package)], capture_output=True, timeout=90, check=False)
+        diag["signtool_exit_code"] = result.returncode
         if result.returncode:
-            return "signature-untrusted"
-        # SignTool validates the package, but Get-AuthenticodeSignature does not
-        # reliably expose an APPX signer. Read its actual PKCS#7 footprint and
-        # pass only the DER bytes through a private stdin pipe to SignedCms.
+            diag["stage"] = "signtool-verification"
+            return "signature-untrusted", diag
+        diag["stage"] = "signature-footprint"
         try:
             with zipfile.ZipFile(package) as archive:
                 members = windows_vclibs_members(archive)
                 item = members.get("appxsignature.p7x")
                 if item is None or item.file_size <= 4 or item.file_size > 4 * 1024 * 1024:
-                    return "signer-structure-invalid"
+                    return "signer-structure-invalid", diag
                 signature = archive.read(item)
                 if not signature.startswith(b"PKCX"):
-                    return "signer-structure-invalid"
+                    return "signer-structure-invalid", diag
                 der = signature[4:]
         except (OSError, ValueError, zipfile.BadZipFile, KeyError):
-            return "signer-structure-invalid"
+            return "signer-structure-invalid", diag
+        diag["stdin_bytes_expected"] = len(der)
+        diag["stage"] = "powershell-startup"
         system_root = os.environ.get("SystemRoot")
         if not system_root:
-            return "signer-check-unavailable"
+            return "signer-check-unavailable", diag
         powershell = Path(system_root) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-        command = ("$ErrorActionPreference = 'Stop'; try { "
-                   "Add-Type -AssemblyName System.Security; "
-                   "$data = [System.IO.MemoryStream]::new(); "
-                   "[Console]::OpenStandardInput().CopyTo($data); "
-                   "$cms = [System.Security.Cryptography.Pkcs.SignedCms]::new(); "
-                   "$cms.Decode($data.ToArray()); "
-                   "if ($cms.SignerInfos.Count -ne 1) { exit 3 }; "
-                   "$cms.CheckSignature($false); "
-                   "$signer = $cms.SignerInfos[0].Certificate; "
-                   "if (!$signer) { exit 3 }; "
-                   "if ($signer.Subject -ne $env:MEDIATOVIDEO_QA_PUBLISHER) { exit 2 }; "
-                   "exit 0 } catch { exit 1 }")
+        # Only a fixed numeric marker is returned. Never emit exception text,
+        # process paths, certificate bytes or the DER supplied on stdin.
+        command = ("$ErrorActionPreference = 'Stop'; "
+                   "function done([int]$c,[int]$n) { [Console]::Out.Write('MVSC1|' + $c + '|' + $n); exit $c }; "
+                   "try { Add-Type -AssemblyName System.Security } catch { done 11 -1 }; "
+                   "try { $data = [System.IO.MemoryStream]::new(); "
+                   "[Console]::OpenStandardInput().CopyTo($data); $n = [int]$data.Length } catch { done 12 -1 }; "
+                   "if ($n -ne [int]$env:MEDIATOVIDEO_QA_DER_BYTES) { done 13 $n }; "
+                   "try { $cms = [System.Security.Cryptography.Pkcs.SignedCms]::new(); "
+                   "$cms.Decode($data.ToArray()) } catch { done 14 $n }; "
+                   "if ($cms.SignerInfos.Count -ne 1) { done 15 $n }; "
+                   "try { $cms.CheckSignature($false) } catch { done 16 $n }; "
+                   "try { $signer = $cms.SignerInfos[0].Certificate; if (!$signer) { done 17 $n }; "
+                   "if ($signer.Subject -ne $env:MEDIATOVIDEO_QA_PUBLISHER) { done 18 $n } } catch { done 17 $n }; "
+                   "done 0 $n")
         result = subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-Command", command],
-                                env={**os.environ, "MEDIATOVIDEO_QA_PUBLISHER": publisher},
+                                env={**os.environ, "MEDIATOVIDEO_QA_PUBLISHER": publisher,
+                                     "MEDIATOVIDEO_QA_DER_BYTES": str(len(der))},
                                 input=der, capture_output=True, timeout=90, check=False)
-        return {0: "verified", 1: "signer-check-unavailable", 2: "signer-publisher-mismatch",
-                3: "signer-structure-invalid"}.get(
-            result.returncode, "signer-check-unavailable")
+        diag["powershell_exit_code"] = result.returncode
+        marker = re.fullmatch(rb"MVSC1\|(0|1[1-8])\|(-?[0-9]+)", result.stdout or b"")
+        if not marker:
+            diag["stage"] = "powershell-no-diagnostic"
+            return "signer-check-unavailable", diag
+        code, received = int(marker.group(1)), int(marker.group(2))
+        if (code != result.returncode or received < -1 or received > 4 * 1024 * 1024
+                or (code in {0, 14, 15, 16, 17, 18} and received != len(der))
+                or (code in {11, 12} and received != -1)
+                or (code == 13 and (received < 0 or received == len(der)))):
+            diag["stage"] = "powershell-invalid-diagnostic"
+            return "signer-check-unavailable", diag
+        diag["stdin_bytes_received"] = None if received == -1 else received
+        stages = {0: "verified", 11: "assembly-load", 12: "stdin-read", 13: "stdin-length-mismatch",
+                  14: "cms-decode", 15: "signer-count", 16: "cms-signature-or-chain-verification",
+                  17: "signer-certificate", 18: "signer-publisher"}
+        diag["stage"] = stages[code]
+        status = {0: "verified", 15: "signer-structure-invalid", 17: "signer-structure-invalid",
+                  18: "signer-publisher-mismatch"}.get(code, "signer-check-unavailable")
+        return status, diag
     except (OSError, subprocess.SubprocessError, ValueError):
-        return "signature-check-unavailable"
+        return "signature-check-unavailable", diag
 
 
 def windows_vclibs_version(value: str) -> tuple[int, int, int, int]:
@@ -202,7 +228,8 @@ def windows_vclibs_probe(program_files_x86: Path, internal_dir: Path, signature_
             raise WindowsVCLibsEvidenceError("framework-package-unavailable")
         package_data = package.read_bytes()
         package_sha256 = hashlib.sha256(package_data).hexdigest()
-        signature = signature_check(package, program_files_x86, sdk_identity["publisher"])
+        signature, diagnostic = signature_check(package, program_files_x86, sdk_identity["publisher"])
+        result["signature_diagnostics"] = diagnostic
         if signature != "verified":
             allowed = {"signtool-unavailable", "signature-untrusted", "signer-check-unavailable",
                        "signer-publisher-mismatch", "signer-structure-invalid", "signature-check-unavailable"}
