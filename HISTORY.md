@@ -211,3 +211,9 @@ project history.
 
 - The converter test VM retains Python 3.14.11, PyInstaller 6.22.3 and Tcl/Tk 8.6; the Tcl patch level is 8.6.14. It also reports OpenSSL 3.0.13, SQLite 3.45.1 and zlib 1.3. These are current environment versions and are not proof of the contents of the previously published archive.
 - Existing FFmpeg executables in the retained workspace are from earlier 0.4.3 builds. The new release must use verified media tools with matching source and notices. The test VM was stopped after the inventory and the Docker context was unchanged.
+
+### Windows runtime provenance for 0.5.1 preparation
+
+- The successful 0.5.0 Windows CI job records Python 3.14.8 and PyInstaller 6.22.3. Its Python installer came from the actions/python-versions release `3.14.8-36806082737`. The downloaded archive SHA-256 was `2b7a12a17729d1833b81f84396254fb4d5b4f239fd851e6e3f4e3407fe51599c`.
+- The installer inside that archive has SHA-256 `759be887b96e736a3ca886daf8d575f18fcae1a09efab6902f42d59e8999f8ef`, matching the digest in Python.org’s Sigstore metadata. This comparison does not verify the Sigstore signature.
+- CPython’s pinned Windows build definitions and Tcl/Tk binary bundle identify candidate dependency versions and notice files. The 0.5.0 CI artifact has expired, so these inputs alone do not establish an exact inventory of the published MSIX. Inventory and hash the actual 0.5.1 payload and preserve its matching notices before submission.
