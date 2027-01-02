@@ -13,6 +13,8 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 LINUX_PACKAGING_DIR = Path(__file__).resolve().parents[1]
 REPOSITORY_ROOT = LINUX_PACKAGING_DIR.parents[1]
@@ -158,6 +160,17 @@ class BuildCommandTests(unittest.TestCase):
         self.assertIn("--output-dir /out", text)
         self.assertIn("--ffmpeg-license /tools/LICENSE", text)
         self.assertNotIn("--allow-missing-ffmpeg-license", command)
+        self.assertNotIn("--runtime-notices", command)
+
+    def test_command_forwards_selected_runtime_notice_as_one_argument(self) -> None:
+        notice = Path("/notices/Linux runtime notice.txt")
+        command = helper.linux_package_build_command(
+            "/usr/bin/python3", Path("/repo"), Path("/tools"),
+            Path("/out"), Path("/work"), Path("/tools/LICENSE"),
+            runtime_notices=notice,
+        )
+        position = command.index("--runtime-notices")
+        self.assertEqual(command[position + 1], str(notice))
 
     def test_archive_name_is_versioned_for_x64(self) -> None:
         self.assertEqual(
@@ -167,6 +180,26 @@ class BuildCommandTests(unittest.TestCase):
 
 
 class PreflightTests(unittest.TestCase):
+    def test_optional_runtime_notice_must_be_nonempty_utf8(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            folder = make_tool_folder(root)
+            notice = root / "runtime notice.txt"
+            for data in (None, b"", b"  \n", b"\xff"):
+                if data is not None:
+                    notice.write_bytes(data)
+                problems = helper.linux_package_preflight(
+                    folder, root / "FFMPEG-LICENSE.txt", host_platform="linux",
+                    machine="x86_64", verify_tools=False, runtime_notices=notice,
+                )
+                with self.subTest(data=data):
+                    self.assertTrue(any("--runtime-notices" in item for item in problems))
+            notice.write_text("A runtime notice\n", encoding="utf-8")
+            self.assertEqual(helper.linux_package_preflight(
+                folder, root / "FFMPEG-LICENSE.txt", host_platform="linux",
+                machine="x86_64", verify_tools=False, runtime_notices=notice,
+            ), [])
+
     def test_refuses_non_linux_host_and_missing_licence(self) -> None:
         problems = helper.linux_package_preflight(
             None,
@@ -212,6 +245,130 @@ class PreflightTests(unittest.TestCase):
 
 
 class BundleAndStageTests(unittest.TestCase):
+    def test_selected_runtime_notice_is_forwarded_and_archived(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            tools = make_tool_folder(root)
+            output = root / "dist"
+            bundle = make_bundle(output, helper.APPLICATION_VERSION)
+            notice = root / "Linux runtime notice.txt"
+            content = "Linux runtime notice with accented text: é\n".encode("utf-8")
+            notice.write_bytes(content)
+            (bundle / helper.build_app_tool.RUNTIME_NOTICES_NAME).write_bytes(content)
+            arguments = [
+                "--ffmpeg-bin", str(tools), "--ffmpeg-license", str(root / "FFMPEG-LICENSE.txt"),
+                "--runtime-notices", str(notice), "--output-dir", str(output),
+                "--work-dir", str(root / "work"), "--project-license", helper.PROJECT_LICENSE,
+            ]
+            with mock.patch.object(helper, "linux_package_preflight", return_value=[]), \
+                 mock.patch.object(helper, "linux_package_library_problems", return_value=[]), \
+                 mock.patch.object(helper.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run:
+                self.assertEqual(helper.linux_package_main(arguments), 0)
+            command = run.call_args.args[0]
+            self.assertEqual(command[command.index("--runtime-notices") + 1], str(notice.resolve()))
+            archive = output / helper.linux_package_archive_name(helper.APPLICATION_VERSION)
+            member = (f"Mediatovideo-Converter-{helper.APPLICATION_VERSION}-linux-x64/"
+                      f"{helper.APPLICATION_NAME}/{helper.build_app_tool.RUNTIME_NOTICES_NAME}")
+            with tarfile.open(archive) as opened:
+                self.assertEqual(opened.extractfile(member).read(), content)
+
+    def test_selected_runtime_notice_must_match_built_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            tools = make_tool_folder(root)
+            output = root / "dist"
+            bundle = make_bundle(output, helper.APPLICATION_VERSION)
+            notice = root / "notice.txt"
+            notice.write_text("selected\n", encoding="utf-8")
+            arguments = [
+                "--ffmpeg-bin", str(tools), "--ffmpeg-license", str(root / "FFMPEG-LICENSE.txt"),
+                "--runtime-notices", str(notice), "--output-dir", str(output),
+                "--work-dir", str(root / "work"), "--project-license", helper.PROJECT_LICENSE,
+            ]
+            with mock.patch.object(helper, "linux_package_preflight", return_value=[]), \
+                 mock.patch.object(helper.subprocess, "run", return_value=SimpleNamespace(returncode=0)):
+                for contents in (None, b"other\n"):
+                    if contents is not None:
+                        (bundle / helper.build_app_tool.RUNTIME_NOTICES_NAME).write_bytes(contents)
+                    with self.subTest(contents=contents):
+                        self.assertEqual(helper.linux_package_main(arguments), 1)
+                        self.assertFalse((output / helper.linux_package_archive_name(
+                            helper.APPLICATION_VERSION)).exists())
+
+    def test_mutated_or_symlinked_runtime_notice_is_rejected(self) -> None:
+        for mode in ("source_mutated", "staged_symlink"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                tools = make_tool_folder(root)
+                output = root / "dist"
+                bundle = make_bundle(output, helper.APPLICATION_VERSION)
+                notice = root / "notice.txt"
+                notice.write_text("original\n", encoding="utf-8")
+                staged = bundle / helper.build_app_tool.RUNTIME_NOTICES_NAME
+
+                def fake_build(*args, **kwargs):
+                    if mode == "source_mutated":
+                        notice.write_text("changed\n", encoding="utf-8")
+                        staged.write_text("changed\n", encoding="utf-8")
+                    else:
+                        staged.symlink_to(notice)
+                    return SimpleNamespace(returncode=0)
+
+                arguments = [
+                    "--ffmpeg-bin", str(tools),
+                    "--ffmpeg-license", str(root / "FFMPEG-LICENSE.txt"),
+                    "--runtime-notices", str(notice), "--output-dir", str(output),
+                    "--work-dir", str(root / "work"),
+                    "--project-license", helper.PROJECT_LICENSE,
+                ]
+                with mock.patch.object(helper, "linux_package_preflight", return_value=[]), \
+                     mock.patch.object(helper.subprocess, "run", side_effect=fake_build):
+                    self.assertEqual(helper.linux_package_main(arguments), 1)
+                self.assertFalse((output / helper.linux_package_archive_name(
+                    helper.APPLICATION_VERSION)).exists())
+
+    def test_changed_staged_payload_notice_cannot_be_archived(self) -> None:
+        original_stage = helper.linux_package_stage
+        for mode in ("different", "missing", "symlink", "directory"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                tools = make_tool_folder(root)
+                output = root / "dist"
+                bundle = make_bundle(output, helper.APPLICATION_VERSION)
+                notice = root / "notice.txt"
+                notice.write_text("verified\n", encoding="utf-8")
+                (bundle / helper.build_app_tool.RUNTIME_NOTICES_NAME).write_bytes(
+                    notice.read_bytes()
+                )
+
+                def change_staged_payload(*args, **kwargs):
+                    paths = original_stage(*args, **kwargs)
+                    staged_notice = paths["bundle"] / helper.build_app_tool.RUNTIME_NOTICES_NAME
+                    if mode == "different":
+                        staged_notice.write_text("changed\n", encoding="utf-8")
+                    else:
+                        staged_notice.unlink()
+                        if mode == "symlink":
+                            staged_notice.symlink_to(notice)
+                        elif mode == "directory":
+                            staged_notice.mkdir()
+                    return paths
+
+                arguments = [
+                    "--ffmpeg-bin", str(tools),
+                    "--ffmpeg-license", str(root / "FFMPEG-LICENSE.txt"),
+                    "--runtime-notices", str(notice), "--output-dir", str(output),
+                    "--work-dir", str(root / "work"),
+                    "--project-license", helper.PROJECT_LICENSE,
+                ]
+                with mock.patch.object(helper, "linux_package_preflight", return_value=[]), \
+                     mock.patch.object(helper, "linux_package_library_problems", return_value=[]), \
+                     mock.patch.object(helper, "linux_package_stage", side_effect=change_staged_payload), \
+                     mock.patch.object(helper.subprocess, "run", return_value=SimpleNamespace(returncode=0)):
+                    self.assertEqual(helper.linux_package_main(arguments), 1)
+                self.assertFalse((output / helper.linux_package_archive_name(
+                    helper.APPLICATION_VERSION)).exists())
+
     def test_paid_stage_requires_licence_and_fixed_application_identity(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

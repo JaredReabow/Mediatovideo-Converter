@@ -201,3 +201,8 @@ project history.
 - The Windows 0.5.0 native build log identifies Python 3.14.8 and PyInstaller 6.22.3 and lists the packaged native libraries. Its build artifact has expired. Upstream CPython dependency versions are candidate provenance and must be checked against the delivered MSIX.
 - The retained Linux 0.5.0 build record identifies Python 3.14.11, PyInstaller 6.22.3 and Tk 8.6. Exact bundled native library versions and notices still require inspection of the published archive.
 - The Linux archive remains available through the publisher dashboard. Verify it against the published SHA-256 before using it as release evidence.
+
+### Linux runtime notice staging for 0.5.1
+
+- Added an optional notice input to the Linux paid packager. It forwards the selected file to the shared builder and verifies the original notice bytes in the bundle and staged payload before creating the archive.
+- This is preparation work. The Linux runtime inventory and matching notice file still need verification on the release platform.

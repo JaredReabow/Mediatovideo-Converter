@@ -22,6 +22,7 @@ import platform
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -183,6 +184,7 @@ def linux_package_build_command(
     work_dir: Path,
     ffmpeg_license: Path | None = None,
     application_name: str = APPLICATION_NAME,
+    runtime_notices: Path | None = None,
 ) -> list[str]:
     """Return the exact ``build_app.py`` invocation for a store-managed bundle."""
 
@@ -201,6 +203,8 @@ def linux_package_build_command(
     ]
     if ffmpeg_license is not None:
         command.extend(["--ffmpeg-license", str(ffmpeg_license)])
+    if runtime_notices is not None:
+        command.extend(["--runtime-notices", str(runtime_notices)])
     return command
 
 
@@ -211,6 +215,7 @@ def linux_package_preflight(
     machine: str | None = None,
     verify_tools: bool = True,
     runner: ToolRunner | None = None,
+    runtime_notices: Path | None = None,
 ) -> list[str]:
     """Return every problem that blocks a paid Linux x64 package."""
 
@@ -234,6 +239,11 @@ def linux_package_preflight(
         )
     elif not ffmpeg_license.is_file():
         problems.append(f"--ffmpeg-license {ffmpeg_license} does not exist")
+    if runtime_notices is not None:
+        try:
+            build_app_tool.build_app_read_runtime_notices(runtime_notices)
+        except build_app_tool.BuildError as error:
+            problems.append(f"--runtime-notices: {error}")
     if problems:
         return problems
 
@@ -287,6 +297,20 @@ def linux_package_verify_bundle(bundle: Path, application_name: str = APPLICATIO
             "(the bundle would allow in-app repair)"
         )
     return problems
+
+
+def linux_package_verify_runtime_notices(bundle: Path, expected: bytes) -> list[str]:
+    """Check that the bundle carries the selected notices as a regular file."""
+
+    staged_path = bundle / build_app_tool.RUNTIME_NOTICES_NAME
+    try:
+        if not stat.S_ISREG(staged_path.lstat().st_mode):
+            return ["the bundled runtime notices must be a regular file"]
+        if staged_path.read_bytes() != expected:
+            return ["the bundled runtime notices differ from the selected file"]
+    except OSError as error:
+        return [f"the bundled runtime notices could not be verified: {error}"]
+    return []
 
 
 def linux_package_library_problems(
@@ -567,6 +591,8 @@ def linux_package_parser() -> argparse.ArgumentParser:
                         help="folder containing both ffmpeg and ffprobe")
     parser.add_argument("--ffmpeg-license", type=Path, required=True,
                         help="provider licence file shipped with the paid package")
+    parser.add_argument("--runtime-notices", type=Path, default=None,
+                        help="optional runtime notice file matched to the packaged components")
     parser.add_argument("--output-dir", type=Path, default=REPOSITORY_ROOT / "dist",
                         help="directory that receives the bundle and the paid archive")
     parser.add_argument("--work-dir", type=Path, default=REPOSITORY_ROOT / "build" / "linux-package",
@@ -593,7 +619,10 @@ def linux_package_main(argv: Sequence[str] | None = None) -> int:
 
     arguments = linux_package_parser().parse_args(argv)
     version = arguments.version or linux_package_application_version()
-    problems = linux_package_preflight(arguments.ffmpeg_bin, arguments.ffmpeg_license)
+    problems = linux_package_preflight(
+        arguments.ffmpeg_bin, arguments.ffmpeg_license,
+        runtime_notices=arguments.runtime_notices,
+    )
     if not (REPOSITORY_ROOT / "LICENSE.txt").is_file():
         problems.append("LICENSE.txt is required for the paid application")
     if problems:
@@ -601,6 +630,16 @@ def linux_package_main(argv: Sequence[str] | None = None) -> int:
         for problem in problems:
             print(f"  - {problem}", file=sys.stderr)
         return 2
+
+    expected_runtime_notices = None
+    if arguments.runtime_notices is not None:
+        try:
+            expected_runtime_notices = build_app_tool.build_app_read_runtime_notices(
+                arguments.runtime_notices
+            )
+        except build_app_tool.BuildError as error:
+            print(f"PACKAGE REFUSED\n  - --runtime-notices: {error}", file=sys.stderr)
+            return 2
 
     output_dir = arguments.output_dir.resolve()
     command = linux_package_build_command(
@@ -611,6 +650,7 @@ def linux_package_main(argv: Sequence[str] | None = None) -> int:
         arguments.work_dir.resolve(),
         arguments.ffmpeg_license.resolve(),
         arguments.name,
+        runtime_notices=arguments.runtime_notices.resolve() if arguments.runtime_notices else None,
     )
     if arguments.check_only:
         print("Linux x64 paid package preflight passed.")
@@ -626,6 +666,8 @@ def linux_package_main(argv: Sequence[str] | None = None) -> int:
 
     bundle, executable, _marker = linux_package_bundle_paths(output_dir, arguments.name)
     problems = linux_package_verify_bundle(bundle, arguments.name)
+    if not problems and expected_runtime_notices is not None:
+        problems = linux_package_verify_runtime_notices(bundle, expected_runtime_notices)
     if not problems:
         problems = linux_package_library_problems(executable)
     if problems:
@@ -653,13 +695,20 @@ def linux_package_main(argv: Sequence[str] | None = None) -> int:
     payload_dir = payload_root / f"Mediatovideo-Converter-{version}-linux-x64"
     if payload_dir.exists():
         shutil.rmtree(payload_dir)
-    linux_package_stage(
+    staged = linux_package_stage(
         payload_dir,
         bundle,
         version,
         arguments.project_license,
         arguments.name,
     )
+    if expected_runtime_notices is not None:
+        problems = linux_package_verify_runtime_notices(staged["bundle"], expected_runtime_notices)
+        if problems:
+            print("PACKAGE VERIFICATION FAILED", file=sys.stderr)
+            for problem in problems:
+                print(f"  - {problem}", file=sys.stderr)
+            return 1
     archive_path = output_dir / linux_package_archive_name(version)
     linux_package_archive(payload_dir, archive_path)
     checksum = linux_package_sha256(archive_path)
