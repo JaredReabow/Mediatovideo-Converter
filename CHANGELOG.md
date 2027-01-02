@@ -6,6 +6,7 @@ All notable changes to Mediatovideo Converter are recorded here.
 
 - Add a QA-only Windows runtime inventory workflow for inspecting an unsigned provisional package; the final notices and production candidate remain pending.
 - Extend the QA inventory to compare packaged runtime hashes with Windows SDK UCRT redistributable files.
+- For Windows Store builds, omit the inventoried app-local UCRT and API-set files and use the operating system's copies. Standalone and non-Windows builds are unchanged; compatibility testing is pending.
 
 - Prepare the Windows candidate workflow to validate the version, stage reviewed runtime notices and record packaged file hashes.
 
