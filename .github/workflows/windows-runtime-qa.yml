@@ -74,6 +74,26 @@ jobs:
           $notice = "packaging/runtime-notices/windows-0.5.1-candidate.txt"
           python scripts/build_app.py --store-managed --ffmpeg-bin "$tools" --ffmpeg-license "$license" --runtime-notices "$notice" --output-dir "$env:QA_ROOT/dist" --work-dir "$env:QA_ROOT/work"
           if ($LASTEXITCODE) { throw "QA bundle failed" }
+      - name: Run frozen self-test without PATH
+        shell: python
+        run: |
+          import json, os, subprocess
+          from pathlib import Path
+          root = Path(os.environ["QA_ROOT"])
+          executable = root / "dist" / "Mediatovideo Converter" / "Mediatovideo Converter.exe"
+          report = root / "frozen-selftest.json"
+          result = subprocess.run([str(executable), "--self-test", "--self-test-report", str(report)],
+                                  timeout=240, env={**os.environ, "PATH": ""})
+          if not report.is_file():
+              raise SystemExit(f"Frozen self-test produced no report (exit {result.returncode})")
+          data = json.loads(report.read_text(encoding="utf-8"))
+          if result.returncode or not data.get("ok") or not data.get("frozen") or data.get("path"):
+              raise SystemExit("Frozen self-test failed with cleared PATH")
+          if data.get("version") != os.environ["QA_VERSION"] or "AMD64" not in data.get("python", ""):
+              raise SystemExit("Unexpected frozen application version or architecture")
+          print("Frozen self-test passed with cleared PATH")
+      - name: Stage and pack provisional MSIX
+        run: |
           python packaging/windows/build_msix.py build --input "$env:QA_ROOT/dist/Mediatovideo Converter" --output "$env:QA_ROOT/qa.msix" --identity-name "QA.MediatovideoConverter" --publisher "CN=Mediatovideo QA" --publisher-display-name "QA only" --version "$env:QA_VERSION" --architecture x64 --stage-only
           if ($LASTEXITCODE) { throw "QA staging failed" }
           $sdk = Join-Path ${env:ProgramFiles(x86)} "Windows Kits/10/bin/*/x64/makeappx.exe"

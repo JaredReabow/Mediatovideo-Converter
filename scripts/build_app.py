@@ -41,6 +41,54 @@ DEFAULT_APPLICATION_NAME = "Mediatovideo Converter"
 MACOS_BUNDLE_IDENTIFIER = "com.jaredreabow.mediatovideo-converter"
 NOTICES_NAME = "THIRD-PARTY-NOTICES.txt"
 RUNTIME_NOTICES_NAME = "RUNTIME-NOTICES.txt"
+# Names recorded in the Windows 0.5.1 QA SDK inventory. Keep this explicit so
+# a new bundled API-set or UCRT file requires review before a store build.
+WINDOWS_STORE_SYSTEM_DLLS = frozenset({
+    'api-ms-win-core-console-l1-1-0.dll',
+    'api-ms-win-core-datetime-l1-1-0.dll',
+    'api-ms-win-core-debug-l1-1-0.dll',
+    'api-ms-win-core-errorhandling-l1-1-0.dll',
+    'api-ms-win-core-fibers-l1-1-0.dll',
+    'api-ms-win-core-fibers-l1-1-1.dll',
+    'api-ms-win-core-file-l1-1-0.dll',
+    'api-ms-win-core-file-l1-2-0.dll',
+    'api-ms-win-core-file-l2-1-0.dll',
+    'api-ms-win-core-handle-l1-1-0.dll',
+    'api-ms-win-core-heap-l1-1-0.dll',
+    'api-ms-win-core-interlocked-l1-1-0.dll',
+    'api-ms-win-core-kernel32-legacy-l1-1-1.dll',
+    'api-ms-win-core-libraryloader-l1-1-0.dll',
+    'api-ms-win-core-localization-l1-2-0.dll',
+    'api-ms-win-core-memory-l1-1-0.dll',
+    'api-ms-win-core-namedpipe-l1-1-0.dll',
+    'api-ms-win-core-processenvironment-l1-1-0.dll',
+    'api-ms-win-core-processthreads-l1-1-0.dll',
+    'api-ms-win-core-processthreads-l1-1-1.dll',
+    'api-ms-win-core-profile-l1-1-0.dll',
+    'api-ms-win-core-rtlsupport-l1-1-0.dll',
+    'api-ms-win-core-string-l1-1-0.dll',
+    'api-ms-win-core-synch-l1-1-0.dll',
+    'api-ms-win-core-synch-l1-2-0.dll',
+    'api-ms-win-core-sysinfo-l1-1-0.dll',
+    'api-ms-win-core-sysinfo-l1-2-0.dll',
+    'api-ms-win-core-timezone-l1-1-0.dll',
+    'api-ms-win-core-util-l1-1-0.dll',
+    'api-ms-win-crt-conio-l1-1-0.dll',
+    'api-ms-win-crt-convert-l1-1-0.dll',
+    'api-ms-win-crt-environment-l1-1-0.dll',
+    'api-ms-win-crt-filesystem-l1-1-0.dll',
+    'api-ms-win-crt-heap-l1-1-0.dll',
+    'api-ms-win-crt-locale-l1-1-0.dll',
+    'api-ms-win-crt-math-l1-1-0.dll',
+    'api-ms-win-crt-private-l1-1-0.dll',
+    'api-ms-win-crt-process-l1-1-0.dll',
+    'api-ms-win-crt-runtime-l1-1-0.dll',
+    'api-ms-win-crt-stdio-l1-1-0.dll',
+    'api-ms-win-crt-string-l1-1-0.dll',
+    'api-ms-win-crt-time-l1-1-0.dll',
+    'api-ms-win-crt-utility-l1-1-0.dll',
+    'ucrtbase.dll',
+})
 ToolRunner = Callable[[Sequence[str]], tuple[int, str]]
 
 
@@ -141,6 +189,36 @@ def build_app_verify_embedded_tools(tools_root: Path, hashes: dict[str, str]) ->
             problems.append(f"missing packaged tool: {candidate}")
 
     return problems
+
+
+def build_app_omit_windows_store_system_dlls(
+    internal_dir: Path, store_managed: bool, platform_name: str | None = None
+) -> list[str]:
+    """Remove inventoried OS-provided DLLs only from Windows Store bundles.
+
+    Validate the complete candidate set before removing anything. An unfamiliar
+    API-set or UCRT name (or a copy outside the expected root) needs review.
+    """
+
+    if not store_managed or (platform_name or sys.platform) != "win32":
+        return []
+    if not internal_dir.is_dir() or internal_dir.is_symlink() or internal_dir.is_junction():
+        raise BuildError("Missing or unsafe Windows bundle _internal directory")
+    candidates = []
+    for path in internal_dir.rglob("*"):
+        name = path.name.casefold()
+        if not (name.endswith(".dll") and (
+            name.startswith(("api-ms-win-", "ext-ms-win-", "ucrtbase"))
+        )):
+            continue
+        if path.parent != internal_dir or name not in WINDOWS_STORE_SYSTEM_DLLS:
+            raise BuildError(f"Unexpected Windows system DLL; review required: {path.relative_to(internal_dir)}")
+        if path.is_symlink() or not path.is_file():
+            raise BuildError(f"Unsafe Windows system DLL: {path.relative_to(internal_dir)}")
+        candidates.append(path)
+    for path in candidates:
+        path.unlink()
+    return sorted(path.name for path in candidates)
 
 
 def build_app_runtime_preflight() -> dict[str, object]:
@@ -452,6 +530,13 @@ def build_app_main(
     documents_dir = (
         output_path / "Contents" / "Resources" if output_kind == "macos-app" else output_path
     )
+    try:
+        build_app_omit_windows_store_system_dlls(
+            output_path / "_internal", arguments.store_managed
+        )
+    except (BuildError, OSError) as error:
+        print(f"Windows Store system DLL review failed: {error}", file=sys.stderr)
+        return 1
     if arguments.store_managed:
         marker = build_app_embedded_tools_root(dist_dir, arguments.name).parent / STORE_MARKER
         marker.write_text("Store-managed distribution\n", encoding="utf-8")

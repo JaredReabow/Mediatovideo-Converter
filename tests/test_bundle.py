@@ -257,6 +257,92 @@ class ConversionGateTests(unittest.TestCase):
 class BuilderTests(unittest.TestCase):
     """Verify the packaging command, guard rails, manifest, and notices."""
 
+    def test_windows_store_omits_recorded_system_dlls_and_retains_vc_runtime(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.assertEqual(len(build_app.WINDOWS_STORE_SYSTEM_DLLS), 44)
+            for name in build_app.WINDOWS_STORE_SYSTEM_DLLS:
+                (root / name).write_bytes(b"system runtime")
+            for name in ("VCRUNTIME140.dll", "VCRUNTIME140_1.dll", "libffi-8.dll"):
+                (root / name).write_bytes(b"retained runtime")
+            removed = build_app.build_app_omit_windows_store_system_dlls(root, True, "win32")
+            self.assertEqual(set(removed), build_app.WINDOWS_STORE_SYSTEM_DLLS)
+            self.assertEqual({p.name for p in root.iterdir()},
+                             {"VCRUNTIME140.dll", "VCRUNTIME140_1.dll", "libffi-8.dll"})
+
+    def test_unexpected_system_dlls_refuse_before_removing_anything(self) -> None:
+        for unexpected in ("api-ms-win-core-unreviewed-l1-1-0.dll",
+                           "ext-ms-win-unreviewed-l1-1-0.dll", "ucrtbased.dll"):
+            with self.subTest(unexpected=unexpected), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                known = root / "ucrtbase.dll"
+                known.write_bytes(b"known")
+                (root / unexpected).write_bytes(b"unexpected")
+                with self.assertRaisesRegex(build_app.BuildError, "review required"):
+                    build_app.build_app_omit_windows_store_system_dlls(root, True, "win32")
+                self.assertTrue(known.is_file())
+
+    def test_system_dll_omission_preserves_other_build_modes(self) -> None:
+        for platform_name, store in (("win32", False), ("linux", True), ("darwin", True)):
+            with self.subTest(platform=platform_name, store=store), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                system_dll = root / "ucrtbase.dll"
+                system_dll.write_bytes(b"untouched")
+                self.assertEqual(build_app.build_app_omit_windows_store_system_dlls(root, store, platform_name), [])
+                self.assertEqual(system_dll.read_bytes(), b"untouched")
+
+    def test_nested_system_dll_is_refused_without_removing_root_file(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            known = root / "ucrtbase.dll"
+            known.write_bytes(b"known")
+            (root / "nested").mkdir()
+            (root / "nested" / "ucrtbase.dll").write_bytes(b"nested")
+            with self.assertRaisesRegex(build_app.BuildError, "review required"):
+                build_app.build_app_omit_windows_store_system_dlls(root, True, "win32")
+            self.assertTrue(known.is_file())
+
+    def test_windows_store_rejects_internal_directory_junction(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            known = root / "ucrtbase.dll"
+            known.write_bytes(b"preserve")
+            with mock.patch.object(Path, "is_junction", return_value=True), self.assertRaisesRegex(
+                build_app.BuildError, "unsafe Windows bundle"
+            ):
+                build_app.build_app_omit_windows_store_system_dlls(root, True, "win32")
+            self.assertEqual(known.read_bytes(), b"preserve")
+
+    def test_builder_applies_omission_to_windows_store_bundle(self) -> None:
+        """Exercise the real builder path while simulating the Windows platform."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            tools = root / "tools"
+            tools.mkdir()
+            internal = root / "dist" / "Fixture" / "_internal"
+            embedded = internal / "video_tools"
+            embedded.mkdir(parents=True)
+            for name in ("ffmpeg.exe", "ffprobe.exe"):
+                (tools / name).write_bytes(b"input")
+                (embedded / name).write_bytes(b"bundled")
+            (internal / "ucrtbase.dll").write_bytes(b"system")
+            (internal / "VCRUNTIME140.dll").write_bytes(b"retained")
+            notice = root / "ffmpeg-licence.txt"
+            notice.write_text("provider", encoding="utf-8")
+            with mock.patch.object(sys, "platform", "win32"), mock.patch.object(
+                build_app, "converter_find_tools",
+                return_value=(str(tools / "ffmpeg.exe"), str(tools / "ffprobe.exe")),
+            ), mock.patch.object(build_app.subprocess, "run", return_value=types.SimpleNamespace(returncode=0)):
+                code = build_app.build_app_main(
+                    ["--name", "Fixture", "--store-managed", "--ffmpeg-bin", str(tools),
+                     "--ffmpeg-license", str(notice), "--output-dir", str(root / "dist"),
+                     "--work-dir", str(root / "work")],
+                    preflight=lambda: {"ok": True}, runner=fake_tool_runner(),
+                )
+            self.assertEqual(code, 0)
+            self.assertFalse((internal / "ucrtbase.dll").exists())
+            self.assertTrue((internal / "VCRUNTIME140.dll").is_file())
+
     @unittest.skipUnless(sys.platform == "darwin", "native macOS reporter compiler")
     def test_startup_reporter_compiles_as_signed_foreground_app(self) -> None:
         """A real applet retains an independent identity when Tk is broken."""
@@ -430,6 +516,8 @@ class BuilderTests(unittest.TestCase):
                 filename = f"{name}{_TOOL_SUFFIX}"
                 (tools / filename).write_bytes(b"input-tool")
                 (embedded / filename).write_bytes(b"embedded-tool")
+            system_dll = embedded.parent / "ucrtbase.dll"
+            system_dll.write_bytes(b"system runtime")
             ffmpeg_notice = root / "provider.txt"
             ffmpeg_notice.write_text("FFmpeg provider notice\n", encoding="utf-8")
             runtime_path = (build_app.REPOSITORY_ROOT / "packaging"
@@ -448,6 +536,7 @@ class BuilderTests(unittest.TestCase):
                 )
             output = root / "dist" / "Fixture"
             self.assertEqual(code, 0)
+            self.assertEqual(system_dll.exists(), simulated_platform != "win32")
             self.assertEqual((output / "FFMPEG-LICENSE.txt").read_bytes(), ffmpeg_notice.read_bytes())
             self.assertEqual((output / "RUNTIME-NOTICES.txt").read_bytes(), runtime_path.read_bytes())
             self.assertIn("Supplemental runtime notices: RUNTIME-NOTICES.txt",

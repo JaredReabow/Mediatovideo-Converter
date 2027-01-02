@@ -239,3 +239,7 @@ project history.
 ### Windows runtime provenance evidence
 
 - Recorded version-pinned upstream notice sources and binary hash comparisons. The SDK comparison did not identify the 44 app-local UCRT/API-set files, and the evidence remains incomplete for release.
+
+### Windows Store system runtime preparation
+
+- Changed only generated Windows Store bundles to omit the 44 inventoried UCRT/API-set files while retaining the Visual C++ runtime DLLs. This makes those builds rely on the Windows system runtime; native compatibility verification and final notices remain pending.
