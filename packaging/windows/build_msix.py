@@ -23,6 +23,7 @@ import zipfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Mapping, Sequence
+from urllib.parse import unquote
 from xml.etree import ElementTree
 from xml.sax.saxutils import escape as xml_escape
 
@@ -42,6 +43,15 @@ RESCAP_NAMESPACE = (
 )
 MARKER_PATH = "_internal/STORE-MANAGED"
 VIDEO_TOOLS = ("_internal/video_tools/ffmpeg.exe", "_internal/video_tools/ffprobe.exe")
+# The retail x64 framework identity and minimum version were observed in the
+# Windows SDK and its signed package during the 0.5.1 QA inventory.
+VCLIBS_DEPENDENCY = {
+    "Name": "Microsoft.VCLibs.140.00.UWPDesktop",
+    "Publisher": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+    "MinVersion": "14.0.33728.0",
+}
+STORE_FRAMEWORK_DLLS = frozenset({"_internal/vcruntime140.dll", "_internal/vcruntime140_1.dll"})
+STORE_FRAMEWORK_DLL_BASENAMES = frozenset(path.rsplit("/", 1)[-1] for path in STORE_FRAMEWORK_DLLS)
 RESERVED_ROOT_NAMES = {
     "appxmanifest.xml",
     "appxblockmap.xml",
@@ -271,7 +281,10 @@ def _invalid_windows_path_part(part: str) -> bool:
 def discover_input_bundle(input_dir: Path, executable: str | None = None) -> InputBundle:
     """Validate a store-managed PyInstaller onedir folder."""
 
-    root = input_dir.expanduser().resolve()
+    source_root = input_dir.expanduser()
+    if source_root.is_symlink() or source_root.is_junction():
+        raise PackagingError("The input bundle must not be a symlink or junction.")
+    root = source_root.resolve()
     if not root.is_dir():
         raise PackagingError(f"Input is not a directory: {root}")
     if not (root / MARKER_PATH).is_file():
@@ -308,8 +321,10 @@ def discover_input_bundle(input_dir: Path, executable: str | None = None) -> Inp
     total_bytes = 0
     for path in sorted(root.rglob("*")):
         relative = path.relative_to(root).as_posix()
-        if path.is_symlink():
-            raise PackagingError(f"Symlinks are not allowed in an MSIX payload: {relative}")
+        if path.is_symlink() or path.is_junction():
+            raise PackagingError(f"Symlinks and junctions are not allowed in an MSIX payload: {relative}")
+        if path.name.casefold() in STORE_FRAMEWORK_DLL_BASENAMES and relative.casefold() not in STORE_FRAMEWORK_DLLS:
+            raise PackagingError("Private VCRUNTIME DLL is outside its expected input location.")
         if path.is_dir():
             continue
         if not path.is_file():
@@ -389,6 +404,9 @@ def render_appx_manifest(identity: Identity, executable: str) -> str:
         "@@LANGUAGE@@": identity.language,
         "@@MIN_VERSION@@": identity.min_version,
         "@@MAX_VERSION_TESTED@@": identity.max_version_tested,
+        "@@VCLIBS_NAME@@": VCLIBS_DEPENDENCY["Name"],
+        "@@VCLIBS_PUBLISHER@@": VCLIBS_DEPENDENCY["Publisher"],
+        "@@VCLIBS_MIN_VERSION@@": VCLIBS_DEPENDENCY["MinVersion"],
     }
     attr_escapes = {'"': "&quot;"}
     for token, value in tokens.items():
@@ -406,7 +424,23 @@ def create_staging(
 ) -> dict[str, tuple[int, int]]:
     """Create the package folder with payload, manifest and tile assets."""
 
+    if identity.architecture != "x64":
+        raise PackagingError("The VCLibs framework staging policy is verified only for x64.")
+    # Snapshot and validate the exact expected inputs before touching staging.
+    omitted = {p.relative_to(bundle.root).as_posix().casefold(): p for p in bundle.files
+               if p.relative_to(bundle.root).as_posix().casefold() in STORE_FRAMEWORK_DLLS}
+    if set(omitted) != STORE_FRAMEWORK_DLLS:
+        raise PackagingError("The store bundle must contain both expected VCRUNTIME DLLs.")
+    for path in omitted.values():
+        if path.is_symlink() or path.is_junction() or not path.is_file() or path.stat().st_size == 0:
+            raise PackagingError("An expected VCRUNTIME DLL is missing, unsafe or empty.")
+
+    if staging.is_symlink() or staging.is_junction():
+        raise PackagingError("The staging directory must not be a symlink or junction.")
     staging = staging.resolve()
+    source_root = bundle.root.resolve()
+    if staging == source_root or staging.is_relative_to(source_root) or source_root.is_relative_to(staging):
+        raise PackagingError("The staging directory must not overlap the input bundle.")
     if staging.exists():
         marker = staging.parent / (staging.name + ".owned-by-build-msix")
         if not marker.is_file():
@@ -422,6 +456,8 @@ def create_staging(
 
     for source in bundle.files:
         relative = source.relative_to(bundle.root)
+        if relative.as_posix().casefold() in STORE_FRAMEWORK_DLLS:
+            continue
         destination = staging / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, destination)
@@ -460,6 +496,8 @@ def _manifest_checks(
         problems.append("AppxManifest.xml has no Identity element.")
     else:
         checks.append("manifest identity")
+        if identity.get("ProcessorArchitecture") != "x64":
+            problems.append("Manifest must use the verified x64 architecture.")
         if expected is not None:
             wanted = {
                 "Name": expected.identity_name,
@@ -473,6 +511,13 @@ def _manifest_checks(
                         f"Manifest {attribute}={identity.get(attribute)!r} does not "
                         f"match expected {value!r}."
                     )
+
+    dependencies = root.findall(f"{{{APPX_NAMESPACE}}}Dependencies/{{{APPX_NAMESPACE}}}PackageDependency")
+    framework = [item for item in dependencies if item.get("Name") == VCLIBS_DEPENDENCY["Name"]]
+    if len(framework) != 1 or framework[0].attrib != VCLIBS_DEPENDENCY:
+        problems.append("Manifest must declare the observed retail VCLibs framework identity and minimum version exactly once.")
+    else:
+        checks.append("retail VCLibs framework dependency")
 
     logo = root.find(f"{{{APPX_NAMESPACE}}}Properties/{{{APPX_NAMESPACE}}}Logo")
     references: list[tuple[str, str]] = []
@@ -521,9 +566,16 @@ def _manifest_checks(
 def verify_staging(staging: Path, expected: Identity | None = None) -> dict[str, object]:
     """Statically check the manifest and staged payload before packing."""
 
+    if staging.is_symlink() or staging.is_junction():
+        raise PackagingError("The staging directory must not be a symlink or junction.")
     staging = staging.resolve()
     problems: list[str] = []
     checks: list[str] = []
+    for path in staging.rglob("*"):
+        if path.is_symlink() or path.is_junction():
+            problems.append("Staging must not contain symlinks or junctions.")
+        if path.name.casefold() in STORE_FRAMEWORK_DLL_BASENAMES:
+            problems.append("Staging must not contain private VCRUNTIME framework DLLs.")
     if not (staging / MARKER_PATH).is_file():
         problems.append(f"Staging is missing {MARKER_PATH}.")
     else:
@@ -626,7 +678,15 @@ def inspect_package(package: Path, expected: Identity | None = None) -> dict[str
     except (OSError, zipfile.BadZipFile) as error:
         raise PackagingError(f"Not a ZIP/MSIX container: {package}: {error}") from error
     with archive:
-        names = set(archive.namelist())
+        names: set[str] = set()
+        stored_names: dict[str, str] = {}
+        for name in archive.namelist():
+            relative = unquote(name).replace("\\", "/")
+            folded = relative.casefold()
+            if folded in stored_names:
+                raise PackagingError("Package has duplicate or case-colliding paths.")
+            stored_names[folded] = name
+            names.add(relative)
         problems: list[str] = []
         if "AppxManifest.xml" not in names:
             problems.append("Package is missing AppxManifest.xml.")
@@ -637,9 +697,11 @@ def inspect_package(package: Path, expected: Identity | None = None) -> dict[str
         for relative in VIDEO_TOOLS:
             if relative not in names:
                 problems.append(f"Package is missing {relative}.")
+        if any(name.rstrip("/").rsplit("/", 1)[-1] in STORE_FRAMEWORK_DLL_BASENAMES for name in stored_names):
+            problems.append("Package must not contain private VCRUNTIME framework DLLs.")
         if "AppxManifest.xml" in names:
             manifest_problems, _ = _manifest_checks(
-                archive.read("AppxManifest.xml"), expected, names
+                archive.read(stored_names["appxmanifest.xml"]), expected, names
             )
             problems.extend(manifest_problems)
         if problems:

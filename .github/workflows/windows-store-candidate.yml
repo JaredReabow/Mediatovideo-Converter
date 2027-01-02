@@ -160,6 +160,16 @@ jobs:
           & $makeappx.FullName pack /d $stage /p $env:MSIX_OUT /h SHA256 /o
           if ($LASTEXITCODE) { throw "MakeAppx pack failed" }
 
+      - name: Inspect the packed Store MSIX
+        shell: python
+        run: |
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path("packaging/windows").resolve()))
+          import build_msix
+          build_msix.inspect_package(Path(os.environ["MSIX_OUT"]))
+          print("Packed Store MSIX inspection passed")
+
       - name: Check the actual MSIX identity, payload, architecture and tool hashes
         shell: python
         run: |

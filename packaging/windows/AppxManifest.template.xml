@@ -20,6 +20,10 @@
       Name="Windows.Desktop"
       MinVersion="@@MIN_VERSION@@"
       MaxVersionTested="@@MAX_VERSION_TESTED@@" />
+    <PackageDependency
+      Name="@@VCLIBS_NAME@@"
+      Publisher="@@VCLIBS_PUBLISHER@@"
+      MinVersion="@@VCLIBS_MIN_VERSION@@" />
   </Dependencies>
   <Resources>
     <Resource Language="@@LANGUAGE@@" />

@@ -109,6 +109,15 @@ jobs:
           if (!$makeappx) { throw "MakeAppx unavailable" }
           & $makeappx.FullName pack /d "$env:QA_ROOT/qa.staging" /p "$env:QA_ROOT/qa.msix" /h SHA256 /o
           if ($LASTEXITCODE) { throw "QA MSIX failed" }
+      - name: Inspect the packed QA MSIX
+        shell: python
+        run: |
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path("packaging/windows").resolve()))
+          import build_msix
+          build_msix.inspect_package(Path(os.environ["QA_ROOT"]) / "qa.msix")
+          print("Packed QA MSIX inspection passed")
       - name: Create sanitised runtime inventory
         run: |
           $pythonRoot = python -c "import sys; print(sys.base_prefix)"
