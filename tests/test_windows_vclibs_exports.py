@@ -57,6 +57,7 @@ class VCLibsExportEvidenceTests(unittest.TestCase):
         with zipfile.ZipFile(self.package, "w") as z:
             for filename, data in contents.items():
                 z.writestr(filename, data)
+            z.writestr("AppxSignature.p7x", b"PKCXfixture-der")
             if duplicate:
                 z.writestr("vcruntime140.DLL", b"different")
 
@@ -149,8 +150,48 @@ class VCLibsExportEvidenceTests(unittest.TestCase):
         self.assertEqual(run.call_count, 2)
         self.assertEqual(run.call_args_list[0].args[0][1:3], ["verify", "/pa"])
         self.assertTrue(all(call.kwargs["capture_output"] for call in run.call_args_list))
+        signer_call = run.call_args_list[1]
+        self.assertEqual(signer_call.kwargs["input"], b"fixture-der")
+        command = signer_call.args[0][-1]
+        self.assertIn("$cms.SignerInfos.Count -ne 1", command)
+        self.assertIn("$cms.CheckSignature($false)", command)
+        self.assertIn("$cms.SignerInfos[0].Certificate", command)
+        self.assertNotIn("$cms.Certificates", command)
+        self.assertNotIn(str(self.root), command)
         with mock.patch.object(probe.subprocess, "run", return_value=types.SimpleNamespace(returncode=1)):
             self.assertEqual(probe.windows_vclibs_signature(self.package, self.root, "publisher"), "signature-untrusted")
+
+    def test_signer_rejects_missing_header_duplicate_and_unverified_cms(self) -> None:
+        sdk_tool = self.root / "Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe"
+        sdk_tool.parent.mkdir(parents=True)
+        sdk_tool.write_bytes(b"fixture")
+        self.write_package()
+        with zipfile.ZipFile(self.package, "a") as archive:
+            archive.writestr("APPXSIGNATURE.P7X", b"PKCXother")
+        with mock.patch.object(probe.subprocess, "run", return_value=types.SimpleNamespace(returncode=0)) as run:
+            self.assertEqual(probe.windows_vclibs_signature(self.package, self.root, "publisher"), "signer-structure-invalid")
+            self.assertEqual(run.call_count, 1)
+        with zipfile.ZipFile(self.package, "w") as archive:
+            archive.writestr("AppxSignature.p7x", b"WRONG-header")
+        with mock.patch.object(probe.subprocess, "run", return_value=types.SimpleNamespace(returncode=0)):
+            self.assertEqual(probe.windows_vclibs_signature(self.package, self.root, "publisher"), "signer-structure-invalid")
+        self.write_package()
+        with mock.patch.dict(probe.os.environ, {"SystemRoot": str(self.root / "Windows")}), mock.patch.object(
+            probe.subprocess, "run", side_effect=[types.SimpleNamespace(returncode=0),
+                                                    types.SimpleNamespace(returncode=1)]
+        ):
+            self.assertEqual(probe.windows_vclibs_signature(self.package, self.root, "publisher"), "signer-check-unavailable")
+
+    def test_signer_rejects_missing_or_multiple_signers(self) -> None:
+        sdk_tool = self.root / "Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe"
+        sdk_tool.parent.mkdir(parents=True)
+        sdk_tool.write_bytes(b"fixture")
+        self.write_package()
+        with mock.patch.dict(probe.os.environ, {"SystemRoot": str(self.root / "Windows")}), mock.patch.object(
+            probe.subprocess, "run", side_effect=[types.SimpleNamespace(returncode=0),
+                                                    types.SimpleNamespace(returncode=3)]
+        ):
+            self.assertEqual(probe.windows_vclibs_signature(self.package, self.root, "publisher"), "signer-structure-invalid")
 
     def test_multiblock_member_is_checked_in_64k_chunks(self) -> None:
         data = b"a" * 65536 + b"tail"

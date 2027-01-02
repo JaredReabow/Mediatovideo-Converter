@@ -46,18 +46,42 @@ def windows_vclibs_signature(package: Path, program_files_x86: Path, publisher: 
         result = subprocess.run([str(tool), "verify", "/pa", str(package)], capture_output=True, timeout=90, check=False)
         if result.returncode:
             return "signature-untrusted"
+        # SignTool validates the package, but Get-AuthenticodeSignature does not
+        # reliably expose an APPX signer. Read its actual PKCS#7 footprint and
+        # pass only the DER bytes through a private stdin pipe to SignedCms.
+        try:
+            with zipfile.ZipFile(package) as archive:
+                members = windows_vclibs_members(archive)
+                item = members.get("appxsignature.p7x")
+                if item is None or item.file_size <= 4 or item.file_size > 4 * 1024 * 1024:
+                    return "signer-structure-invalid"
+                signature = archive.read(item)
+                if not signature.startswith(b"PKCX"):
+                    return "signer-structure-invalid"
+                der = signature[4:]
+        except (OSError, ValueError, zipfile.BadZipFile, KeyError):
+            return "signer-structure-invalid"
         system_root = os.environ.get("SystemRoot")
         if not system_root:
             return "signer-check-unavailable"
         powershell = Path(system_root) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-        command = ("$s = Get-AuthenticodeSignature -LiteralPath $env:MEDIATOVIDEO_QA_APPX; "
-                   "if ($s.Status -ne 'Valid' -or !$s.SignerCertificate) { exit 1 }; "
-                   "if ($s.SignerCertificate.Subject -ne $env:MEDIATOVIDEO_QA_PUBLISHER) { exit 2 }")
+        command = ("$ErrorActionPreference = 'Stop'; try { "
+                   "Add-Type -AssemblyName System.Security; "
+                   "$data = [System.IO.MemoryStream]::new(); "
+                   "[Console]::OpenStandardInput().CopyTo($data); "
+                   "$cms = [System.Security.Cryptography.Pkcs.SignedCms]::new(); "
+                   "$cms.Decode($data.ToArray()); "
+                   "if ($cms.SignerInfos.Count -ne 1) { exit 3 }; "
+                   "$cms.CheckSignature($false); "
+                   "$signer = $cms.SignerInfos[0].Certificate; "
+                   "if (!$signer) { exit 3 }; "
+                   "if ($signer.Subject -ne $env:MEDIATOVIDEO_QA_PUBLISHER) { exit 2 }; "
+                   "exit 0 } catch { exit 1 }")
         result = subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-Command", command],
-                                env={**os.environ, "MEDIATOVIDEO_QA_APPX": str(package),
-                                     "MEDIATOVIDEO_QA_PUBLISHER": publisher},
-                                capture_output=True, timeout=90, check=False)
-        return {0: "verified", 1: "signer-check-unavailable", 2: "signer-publisher-mismatch"}.get(
+                                env={**os.environ, "MEDIATOVIDEO_QA_PUBLISHER": publisher},
+                                input=der, capture_output=True, timeout=90, check=False)
+        return {0: "verified", 1: "signer-check-unavailable", 2: "signer-publisher-mismatch",
+                3: "signer-structure-invalid"}.get(
             result.returncode, "signer-check-unavailable")
     except (OSError, subprocess.SubprocessError, ValueError):
         return "signature-check-unavailable"
@@ -181,7 +205,7 @@ def windows_vclibs_probe(program_files_x86: Path, internal_dir: Path, signature_
         signature = signature_check(package, program_files_x86, sdk_identity["publisher"])
         if signature != "verified":
             allowed = {"signtool-unavailable", "signature-untrusted", "signer-check-unavailable",
-                       "signer-publisher-mismatch", "signature-check-unavailable"}
+                       "signer-publisher-mismatch", "signer-structure-invalid", "signature-check-unavailable"}
             raise WindowsVCLibsEvidenceError(signature if signature in allowed else "framework-signature-unverified")
         if hashlib.sha256(package.read_bytes()).hexdigest() != package_sha256:
             raise WindowsVCLibsEvidenceError("framework-package-changed")
