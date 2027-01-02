@@ -64,6 +64,28 @@ class WindowsRuntimeInventoryTests(unittest.TestCase):
         self.assertNotIn(str(self.root), json.dumps(result))
         self.assertEqual(len(result["package_sha256"]), 64)
 
+    def test_sdk_ucrt_discovery_and_hash_matching_are_scoped(self) -> None:
+        redist = self.root / "Program Files (x86)" / "Windows Kits" / "10" / "Redist"
+        versioned = redist / "10.0.26100.0" / "ucrt" / "DLLs" / "x64"
+        unversioned = redist / "ucrt" / "DLLs" / "x64"
+        x86 = redist / "10.0.26100.0" / "ucrt" / "DLLs" / "x86"
+        other = redist / "personal-name" / "ucrt" / "DLLs" / "x64"
+        for directory in (versioned, unversioned, x86, other):
+            directory.mkdir(parents=True)
+        (versioned / "tcl90.dll").write_bytes(b"same library")
+        (unversioned / "tcl90.dll").write_bytes(b"different library")
+        (x86 / "python314.dll").write_bytes(b"unmatched library")
+        (other / "python314.dll").write_bytes(b"unmatched library")
+        roots = inventory.windows_inventory_sdk_ucrt_roots(self.root / "Program Files (x86)")
+        self.assertEqual(set(roots), {"sdk-ucrt-unversioned", "sdk-ucrt-10-0-26100-0"})
+        self.write_package()
+        result = inventory.windows_inventory_package(self.package, self.stage, roots)
+        files = {item["payload"]: item for item in result["runtime_files"]}
+        self.assertEqual(files["_internal/tcl90.dll"]["matching_origin_labels"], ["sdk-ucrt-10-0-26100-0"])
+        self.assertEqual(files["_internal/python314.dll"]["matching_origin_labels"], [])
+        self.assertNotIn(str(self.root), json.dumps(result))
+        self.assertEqual(inventory.windows_inventory_sdk_ucrt_roots(self.root / "missing"), {})
+
     def test_inventory_rejects_differences_and_unsafe_archives(self) -> None:
         self.write_package()
         (self.stage / "_internal/tcl90.dll").write_bytes(b"changed")
@@ -83,16 +105,20 @@ class WindowsRuntimeInventoryTests(unittest.TestCase):
         runtime.write_bytes(self.files["RUNTIME-NOTICES.txt"])
         ffmpeg.write_bytes(self.files["FFMPEG-LICENSE.txt"])
         output = self.root / "result.json"
+        sdk = self.root / "sdk" / "Windows Kits" / "10" / "Redist" / "ucrt" / "DLLs" / "x64"
+        sdk.mkdir(parents=True)
+        (sdk / "tcl90.dll").write_bytes(b"same library")
         argv = ["inventory", "--package", str(self.package), "--stage", str(self.stage),
                 "--origin", f"python={self.origin}", "--runtime-notices", str(runtime),
-                "--ffmpeg-notices", str(ffmpeg), "--output", str(output), "--emit-log"]
+                "--ffmpeg-notices", str(ffmpeg), "--output", str(output), "--emit-log", "--discover-sdk-ucrt"]
         with mock.patch.object(sys, "argv", argv), mock.patch.object(
             inventory, "windows_inventory_environment", return_value={"python": "3.14.8"}
-        ):
+        ), mock.patch.dict(inventory.os.environ, {"ProgramFiles(x86)": str(self.root / "sdk")}):
             log = io.StringIO()
             with redirect_stdout(log):
                 inventory.windows_inventory_main()
             self.assertEqual(json.loads(output.read_text())["runtime_environment"]["python"], "3.14.8")
+            self.assertEqual(json.loads(output.read_text())["sdk_ucrt_searched_labels"], ["sdk-ucrt-unversioned"])
             self.assertNotIn(str(self.root), log.getvalue())
             chunks = [line.split(" ", 2)[2] for line in log.getvalue().splitlines()
                       if line.startswith("MEDIATOVIDEO_INVENTORY_CHUNK ")]
@@ -127,6 +153,7 @@ class WindowsRuntimeInventoryTests(unittest.TestCase):
         self.assertIn("FOR CANDIDATE TESTING ONLY", workflow)
         self.assertIn("/runtime-inventory.json", workflow)
         self.assertIn("--emit-log", workflow)
+        self.assertIn("--discover-sdk-ucrt", workflow)
         self.assertNotIn("upload-artifact", workflow)
         self.assertNotIn("runner.temp", workflow)
         self.assertIn("$env:GITHUB_ENV", workflow)

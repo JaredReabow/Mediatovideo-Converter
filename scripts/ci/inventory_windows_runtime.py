@@ -14,6 +14,7 @@ import importlib.metadata
 import json
 import os
 import platform
+import re
 import sqlite3
 import ssl
 import zipfile
@@ -94,6 +95,24 @@ def windows_inventory_environment() -> dict:
     return versions
 
 
+def windows_inventory_sdk_ucrt_roots(program_files_x86: Path) -> dict[str, Path]:
+    """Locate only SDK UCRT x64 redistributable directories, without disclosing paths."""
+
+    redist = program_files_x86 / "Windows Kits" / "10" / "Redist"
+    roots = {}
+    unversioned = redist / "ucrt" / "DLLs" / "x64"
+    if unversioned.is_dir():
+        roots["sdk-ucrt-unversioned"] = unversioned
+    if redist.is_dir():
+        for version in sorted(redist.iterdir()):
+            if not version.is_dir() or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", version.name):
+                continue
+            candidate = version / "ucrt" / "DLLs" / "x64"
+            if candidate.is_dir():
+                roots["sdk-ucrt-" + version.name.replace(".", "-")] = candidate
+    return roots
+
+
 def windows_inventory_package(package: Path, stage: Path, roots: dict[str, Path]) -> dict:
     """Compare MSIX payload with its stage and identify byte-identical inputs."""
 
@@ -148,6 +167,8 @@ def windows_inventory_main() -> None:
     parser.add_argument("--package", required=True, type=Path)
     parser.add_argument("--stage", required=True, type=Path)
     parser.add_argument("--origin", action="append", default=[], metavar="LABEL=PATH")
+    parser.add_argument("--discover-sdk-ucrt", action="store_true",
+                        help="Search installed Windows SDK x64 UCRT redistributable directories.")
     parser.add_argument("--runtime-notices", required=True, type=Path)
     parser.add_argument("--ffmpeg-notices", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
@@ -159,7 +180,18 @@ def windows_inventory_main() -> None:
         if not separator or not label.isascii() or not label.replace("-", "").isalnum() or label in roots:
             parser.error("Origin must use a unique alphanumeric LABEL=PATH")
         roots[label] = Path(path)
+    sdk_roots = {}
+    if args.discover_sdk_ucrt:
+        program_files_x86 = os.environ.get("ProgramFiles(x86)")
+        if not program_files_x86:
+            raise ValueError("ProgramFiles(x86) is required to search the Windows SDK")
+        sdk_roots = windows_inventory_sdk_ucrt_roots(Path(program_files_x86))
+        if set(roots) & set(sdk_roots):
+            raise ValueError("An SDK origin label conflicts with an explicit origin")
+        roots.update(sdk_roots)
     result = windows_inventory_package(args.package, args.stage, roots)
+    if args.discover_sdk_ucrt:
+        result["sdk_ucrt_searched_labels"] = sorted(sdk_roots)
     with zipfile.ZipFile(args.package) as archive:
         files = {unquote(n).replace("\\", "/").casefold(): n for n in archive.namelist()}
         if archive.read(files["runtime-notices.txt"]) != args.runtime_notices.read_bytes():
