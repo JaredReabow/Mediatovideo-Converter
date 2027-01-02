@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import ctypes
 import hashlib
 import io
 import sys
@@ -37,6 +38,14 @@ class VCLibsExportEvidenceTests(unittest.TestCase):
             {"dll": "api-ms-win-crt-runtime-l1-1-0.dll", "delay_load": False, "symbols": ["ignored"]},
         ]}]}
         self.exports = {"memcpy": False, "ordinal:7": False, "later": False}
+        self.real_native_trust = probe.windows_vclibs_native_trust
+        self.provider_leaf = b"provider-leaf"
+        self.packet = len(self.provider_leaf).to_bytes(4, "little") + self.provider_leaf + b"fixture-der"
+        native = mock.patch.object(probe, "windows_vclibs_native_trust", return_value=(
+            "verified", self.provider_leaf, {"stage": "native-trust-verified", "timestamp": "unknown"}
+        ))
+        native.start()
+        self.addCleanup(native.stop)
 
     def write_package(self, *, name=None, publisher=None, architecture="x64", version="14.0.33728.0",
                       framework="true", dll=True, duplicate=False, bad_block=False) -> None:
@@ -143,21 +152,21 @@ class VCLibsExportEvidenceTests(unittest.TestCase):
         self.write_package()
         with mock.patch.dict(probe.os.environ, {"SystemRoot": str(self.root / "Windows")}), mock.patch.object(
             probe.subprocess, "run", side_effect=[types.SimpleNamespace(returncode=0),
-                                                    types.SimpleNamespace(returncode=18, stdout=b"MVSC1|18|11")]
+                                                    types.SimpleNamespace(returncode=18, stdout=f"MVSC1|18|{len(self.packet)}".encode())]
         ) as run:
             status, diagnostic = probe.windows_vclibs_signature(self.package, self.root, self.identity["publisher"])
         self.assertEqual(status, "signer-publisher-mismatch")
         self.assertEqual(diagnostic["stage"], "signer-publisher")
         self.assertEqual(diagnostic["powershell_exit_code"], 18)
-        self.assertEqual(diagnostic["stdin_bytes_received"], 11)
+        self.assertEqual(diagnostic["stdin_bytes_received"], len(self.packet))
         self.assertEqual(run.call_count, 2)
         self.assertEqual(run.call_args_list[0].args[0][1:3], ["verify", "/pa"])
         self.assertTrue(all(call.kwargs["capture_output"] for call in run.call_args_list))
         signer_call = run.call_args_list[1]
-        self.assertEqual(signer_call.kwargs["input"], b"fixture-der")
+        self.assertEqual(signer_call.kwargs["input"], self.packet)
         command = signer_call.args[0][-1]
         self.assertIn("$cms.SignerInfos.Count -ne 1", command)
-        self.assertIn("$cms.CheckSignature($false)", command)
+        self.assertIn("$actual[$i] -ne $packet[4 + $i]", command)
         self.assertIn("$cms.SignerInfos[0].Certificate", command)
         self.assertNotIn("$cms.Certificates", command)
         self.assertNotIn(str(self.root), command)
@@ -181,11 +190,11 @@ class VCLibsExportEvidenceTests(unittest.TestCase):
         self.write_package()
         with mock.patch.dict(probe.os.environ, {"SystemRoot": str(self.root / "Windows")}), mock.patch.object(
             probe.subprocess, "run", side_effect=[types.SimpleNamespace(returncode=0),
-                                                    types.SimpleNamespace(returncode=16, stdout=b"MVSC1|16|11")]
+                                                    types.SimpleNamespace(returncode=16, stdout=f"MVSC1|16|{len(self.packet)}".encode())]
         ):
             status, diagnostic = probe.windows_vclibs_signature(self.package, self.root, "publisher")
-            self.assertEqual(status, "signer-check-unavailable")
-            self.assertEqual(diagnostic["stage"], "cms-signature-or-chain-verification")
+            self.assertEqual(status, "signer-provider-mismatch")
+            self.assertEqual(diagnostic["stage"], "native-signer-mismatch")
 
     def test_signer_rejects_missing_or_multiple_signers(self) -> None:
         sdk_tool = self.root / "Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe"
@@ -194,7 +203,7 @@ class VCLibsExportEvidenceTests(unittest.TestCase):
         self.write_package()
         with mock.patch.dict(probe.os.environ, {"SystemRoot": str(self.root / "Windows")}), mock.patch.object(
             probe.subprocess, "run", side_effect=[types.SimpleNamespace(returncode=0),
-                                                    types.SimpleNamespace(returncode=15, stdout=b"MVSC1|15|11")]
+                                                    types.SimpleNamespace(returncode=15, stdout=f"MVSC1|15|{len(self.packet)}".encode())]
         ):
             self.assertEqual(probe.windows_vclibs_signature(self.package, self.root, "publisher")[0], "signer-structure-invalid")
 
@@ -204,15 +213,16 @@ class VCLibsExportEvidenceTests(unittest.TestCase):
         sdk_tool.write_bytes(b"fixture")
         self.write_package()
         stages = {
-            0: (11, "verified", "verified"),
+            0: (len(self.packet), "verified", "verified"),
             11: (-1, "signer-check-unavailable", "assembly-load"),
             12: (-1, "signer-check-unavailable", "stdin-read"),
             13: (0, "signer-check-unavailable", "stdin-length-mismatch"),
-            14: (11, "signer-check-unavailable", "cms-decode"),
-            15: (11, "signer-structure-invalid", "signer-count"),
-            16: (11, "signer-check-unavailable", "cms-signature-or-chain-verification"),
-            17: (11, "signer-structure-invalid", "signer-certificate"),
-            18: (11, "signer-publisher-mismatch", "signer-publisher"),
+            14: (len(self.packet), "signer-check-unavailable", "cms-decode"),
+            15: (len(self.packet), "signer-structure-invalid", "signer-count"),
+            16: (len(self.packet), "signer-provider-mismatch", "native-signer-mismatch"),
+            17: (len(self.packet), "signer-structure-invalid", "signer-certificate"),
+            18: (len(self.packet), "signer-publisher-mismatch", "signer-publisher"),
+            19: (len(self.packet), "signer-check-unavailable", "input-packet-invalid"),
         }
         for code, (received, expected_status, expected_stage) in stages.items():
             with self.subTest(stage=expected_stage), mock.patch.dict(
@@ -226,7 +236,7 @@ class VCLibsExportEvidenceTests(unittest.TestCase):
                 self.assertEqual(diagnostic["stage"], expected_stage)
                 self.assertEqual(diagnostic["signtool_exit_code"], 0)
                 self.assertEqual(diagnostic["powershell_exit_code"], code)
-                self.assertEqual(diagnostic["stdin_bytes_expected"], 11)
+                self.assertEqual(diagnostic["stdin_bytes_expected"], len(self.packet))
                 self.assertEqual(diagnostic["stdin_bytes_received"], None if received < 0 else received)
                 self.assertNotIn(str(self.root), str(diagnostic))
 
@@ -237,7 +247,7 @@ class VCLibsExportEvidenceTests(unittest.TestCase):
         self.write_package()
         for code, stdout, expected_stage in ((1, b"private path and exception", "powershell-no-diagnostic"),
                                               (0, b"MVSC1|0|0", "powershell-invalid-diagnostic"),
-                                              (0, b"MVSC1|16|11", "powershell-invalid-diagnostic")):
+                                              (0, f"MVSC1|16|{len(self.packet)}".encode(), "powershell-invalid-diagnostic")):
             with self.subTest(stage=expected_stage), mock.patch.dict(
                 probe.os.environ, {"SystemRoot": str(self.root / "Windows")}
             ), mock.patch.object(probe.subprocess, "run", side_effect=[
@@ -261,6 +271,64 @@ class VCLibsExportEvidenceTests(unittest.TestCase):
         self.assertEqual(diagnostic["stage"], "powershell-startup")
         self.assertEqual(diagnostic["signtool_exit_code"], 0)
         self.assertNotIn("private", str(diagnostic))
+
+    def test_native_trust_closes_state_on_success_rejection_and_failure(self) -> None:
+        for mode in ("success", "rejected", "verify-error", "leaf-error", "close-error"):
+            with self.subTest(mode=mode):
+                events = []
+                class FakeVerifier:
+                    def verify(self):
+                        events.append("verify")
+                        if mode == "verify-error":
+                            raise OSError("private error")
+                        return 0 if mode != "rejected" else -1
+                    def signer_der(self):
+                        events.append("signer")
+                        if mode == "leaf-error":
+                            raise ValueError("private error")
+                        return b"provider-leaf"
+                    def close(self):
+                        events.append("close")
+                        if mode == "close-error":
+                            raise OSError("private error")
+                        return 0
+                status, leaf, diag = self.real_native_trust(self.package, factory=lambda path: FakeVerifier())
+                self.assertEqual(events[-1], "close")
+                self.assertEqual(diag["timestamp"], "unknown")
+                self.assertNotIn("private", str(diag))
+                if mode == "success":
+                    self.assertEqual((status, leaf, events), ("verified", b"provider-leaf", ["verify", "signer", "close"]))
+                    self.assertEqual(diag["close_code"], 0)
+                else:
+                    self.assertIsNone(leaf)
+                    self.assertNotEqual(status, "verified")
+                    if mode == "rejected":
+                        self.assertEqual(events, ["verify", "close"])
+                        self.assertEqual(status, "native-trust-rejected")
+
+    def test_native_trust_missing_api_fails_closed(self) -> None:
+        def missing_api(path):
+            raise AttributeError("private detail")
+        status, leaf, diag = self.real_native_trust(self.package, factory=missing_api)
+        self.assertEqual((status, leaf, diag["stage"]), ("native-trust-unavailable", None, "native-trust-startup"))
+        self.assertNotIn("private", str(diag))
+
+    def test_provider_leaf_is_copied_before_state_close(self) -> None:
+        data = ctypes.create_string_buffer(b"provider-leaf")
+        context = probe._CertContextPrefix(1, ctypes.addressof(data), len(b"provider-leaf"))
+        certificate = probe._ProviderCertPrefix(ctypes.sizeof(probe._ProviderCertPrefix), ctypes.addressof(context))
+        verifier = object.__new__(probe._WindowsTrustVerifier)
+        verifier.data = probe._WintrustData()
+        verifier.data.state = 123
+        verifier.api = types.SimpleNamespace(
+            WTHelperProvDataFromStateData=lambda state: 1,
+            WTHelperGetProvSignerFromChain=lambda provider, index, counter, counter_index: 2 if index == 0 else 0,
+            WTHelperGetProvCertFromChain=lambda signer, index: ctypes.addressof(certificate),
+        )
+        self.assertEqual(verifier.signer_der(), b"provider-leaf")
+        verifier.api.WTHelperGetProvSignerFromChain = lambda *args: 2
+        with self.assertRaisesRegex(probe.WindowsVCLibsEvidenceError, "ambiguous"):
+            verifier.signer_der()
 
     def test_multiblock_member_is_checked_in_64k_chunks(self) -> None:
         data = b"a" * 65536 + b"tail"
