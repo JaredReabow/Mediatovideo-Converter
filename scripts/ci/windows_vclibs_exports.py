@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import ctypes
 import hashlib
 import io
 import json
@@ -15,6 +16,7 @@ import os
 import re
 import subprocess
 import sys
+import uuid
 import zipfile
 from pathlib import Path
 from urllib.parse import unquote
@@ -31,6 +33,120 @@ _HASH_METHOD = "http://www.w3.org/2001/04/xmlenc#sha256"
 
 class WindowsVCLibsEvidenceError(ValueError):
     """A safe, path-free reason why the evidence cannot support a match."""
+
+
+class _GUID(ctypes.Structure):
+    _fields_ = [("data1", ctypes.c_uint32), ("data2", ctypes.c_uint16),
+                ("data3", ctypes.c_uint16), ("data4", ctypes.c_ubyte * 8)]
+
+
+class _WintrustFileInfo(ctypes.Structure):
+    _fields_ = [("size", ctypes.c_uint32), ("path", ctypes.c_wchar_p),
+                ("file", ctypes.c_void_p), ("subject", ctypes.c_void_p)]
+
+
+class _WintrustData(ctypes.Structure):
+    _fields_ = [("size", ctypes.c_uint32), ("policy", ctypes.c_void_p), ("sip", ctypes.c_void_p),
+                ("ui", ctypes.c_uint32), ("revocation", ctypes.c_uint32), ("choice", ctypes.c_uint32),
+                ("file", ctypes.c_void_p), ("action", ctypes.c_uint32), ("state", ctypes.c_void_p),
+                ("url", ctypes.c_void_p), ("flags", ctypes.c_uint32), ("ui_context", ctypes.c_uint32),
+                ("signature_settings", ctypes.c_void_p)]
+
+
+class _ProviderCertPrefix(ctypes.Structure):
+    _fields_ = [("size", ctypes.c_uint32), ("context", ctypes.c_void_p)]
+
+
+class _CertContextPrefix(ctypes.Structure):
+    _fields_ = [("encoding", ctypes.c_uint32), ("encoded", ctypes.c_void_p), ("length", ctypes.c_uint32)]
+
+
+class _WindowsTrustVerifier:
+    """Own one WinVerifyTrust state until the caller closes it."""
+
+    def __init__(self, package: Path):
+        if os.name != "nt" or ctypes.sizeof(ctypes.c_void_p) != 8:
+            raise WindowsVCLibsEvidenceError("native-trust-unavailable")
+        # Resolve from System32 and use fixed-width Windows ABI types on x64.
+        self.api = ctypes.WinDLL("wintrust.dll", winmode=0x800)
+        self.api.WinVerifyTrust.argtypes = [ctypes.c_void_p, ctypes.POINTER(_GUID), ctypes.POINTER(_WintrustData)]
+        self.api.WinVerifyTrust.restype = ctypes.c_int32
+        self.api.WTHelperProvDataFromStateData.argtypes = [ctypes.c_void_p]
+        self.api.WTHelperProvDataFromStateData.restype = ctypes.c_void_p
+        self.api.WTHelperGetProvSignerFromChain.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int32, ctypes.c_uint32]
+        self.api.WTHelperGetProvSignerFromChain.restype = ctypes.c_void_p
+        self.api.WTHelperGetProvCertFromChain.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        self.api.WTHelperGetProvCertFromChain.restype = ctypes.c_void_p
+        self.guid = _GUID.from_buffer_copy(uuid.UUID("00aac56b-cd44-11d0-8cc2-00c04fc295ee").bytes_le)
+        self.file = _WintrustFileInfo(ctypes.sizeof(_WintrustFileInfo), str(package), None, None)
+        self.data = _WintrustData()
+        self.data.size = ctypes.sizeof(_WintrustData)
+        self.data.ui = 2  # WTD_UI_NONE
+        self.data.choice = 1  # WTD_CHOICE_FILE
+        self.data.file = ctypes.addressof(self.file)
+        self.data.action = 1  # WTD_STATEACTION_VERIFY
+        self.data.flags = 0x1000  # WTD_CACHE_ONLY_URL_RETRIEVAL; fail closed if trust cannot be built.
+
+    def verify(self) -> int:
+        return int(self.api.WinVerifyTrust(ctypes.c_void_p(-1), ctypes.byref(self.guid), ctypes.byref(self.data)))
+
+    def signer_der(self) -> bytes:
+        """Copy the sole provider signer leaf before the state is closed."""
+
+        provider = self.api.WTHelperProvDataFromStateData(self.data.state)
+        if not provider:
+            raise WindowsVCLibsEvidenceError("native-provider-unavailable")
+        signer = self.api.WTHelperGetProvSignerFromChain(provider, 0, 0, 0)
+        if not signer or self.api.WTHelperGetProvSignerFromChain(provider, 1, 0, 0):
+            raise WindowsVCLibsEvidenceError("native-signer-unavailable-or-ambiguous")
+        cert_pointer = self.api.WTHelperGetProvCertFromChain(signer, 0)
+        if not cert_pointer:
+            raise WindowsVCLibsEvidenceError("native-leaf-unavailable")
+        cert = ctypes.cast(cert_pointer, ctypes.POINTER(_ProviderCertPrefix)).contents
+        if cert.size < ctypes.sizeof(_ProviderCertPrefix) or not cert.context:
+            raise WindowsVCLibsEvidenceError("native-leaf-unavailable")
+        context = ctypes.cast(cert.context, ctypes.POINTER(_CertContextPrefix)).contents
+        if not context.encoded or not 0 < context.length <= 65536:
+            raise WindowsVCLibsEvidenceError("native-leaf-unavailable")
+        return ctypes.string_at(context.encoded, context.length)
+
+    def close(self) -> int:
+        self.data.action = 2  # WTD_STATEACTION_CLOSE for every VERIFY call.
+        return int(self.api.WinVerifyTrust(ctypes.c_void_p(-1), ctypes.byref(self.guid), ctypes.byref(self.data)))
+
+
+def windows_vclibs_native_trust(package: Path, factory=None) -> tuple[str, bytes | None, dict]:
+    """Require native policy success and always close its borrowed provider state."""
+
+    diag = {"stage": "native-trust-startup", "trust_code": None, "close_code": None,
+            "revocation_policy": "system-default-cache-only", "timestamp": "unknown"}
+    try:
+        verifier = (factory or _WindowsTrustVerifier)(package)
+    except Exception:
+        return "native-trust-unavailable", None, diag
+    status, leaf = "native-trust-unavailable", None
+    try:
+        diag["stage"] = "native-trust-verification"
+        code = verifier.verify()
+        diag["trust_code"] = code & 0xffffffff
+        if code != 0:
+            status = "native-trust-rejected"
+        else:
+            diag["stage"] = "native-provider-leaf"
+            leaf = verifier.signer_der()
+            if not isinstance(leaf, bytes) or not 0 < len(leaf) <= 65536:
+                raise WindowsVCLibsEvidenceError("native-leaf-unavailable")
+            status, diag["stage"] = "verified", "native-trust-verified"
+    except Exception:
+        status, leaf = "native-trust-unavailable", None
+    finally:
+        try:
+            diag["close_code"] = verifier.close() & 0xffffffff
+        except Exception:
+            diag["close_code"] = None
+        if diag["close_code"] != 0:
+            status, leaf, diag["stage"] = "native-trust-unavailable", None, "native-trust-close"
+    return status, leaf, diag
 
 
 def windows_vclibs_signature(package: Path, program_files_x86: Path, publisher: str) -> tuple[str, dict]:
@@ -64,7 +180,15 @@ def windows_vclibs_signature(package: Path, program_files_x86: Path, publisher: 
                 der = signature[4:]
         except (OSError, ValueError, zipfile.BadZipFile, KeyError):
             return "signer-structure-invalid", diag
-        diag["stdin_bytes_expected"] = len(der)
+        native_status, native_leaf, native_diagnostic = windows_vclibs_native_trust(package)
+        diag["native_trust"] = native_diagnostic
+        if native_status != "verified" or native_leaf is None:
+            diag["stage"] = native_diagnostic["stage"]
+            return native_status, diag
+        # The provider leaf and the PKCS#7 travel only through the private pipe.
+        # The PowerShell helper compares the exact certificate DER in memory.
+        packet = len(native_leaf).to_bytes(4, "little") + native_leaf + der
+        diag["stdin_bytes_expected"] = len(packet)
         diag["stage"] = "powershell-startup"
         system_root = os.environ.get("SystemRoot")
         if not system_root:
@@ -77,36 +201,42 @@ def windows_vclibs_signature(package: Path, program_files_x86: Path, publisher: 
                    "try { Add-Type -AssemblyName System.Security } catch { done 11 -1 }; "
                    "try { $data = [System.IO.MemoryStream]::new(); "
                    "[Console]::OpenStandardInput().CopyTo($data); $n = [int]$data.Length } catch { done 12 -1 }; "
-                   "if ($n -ne [int]$env:MEDIATOVIDEO_QA_DER_BYTES) { done 13 $n }; "
+                   "if ($n -ne [int]$env:MEDIATOVIDEO_QA_PACKET_BYTES) { done 13 $n }; "
+                   "try { $packet = $data.ToArray(); if ($n -lt 6) { done 19 $n }; "
+                   "$leaflen = [BitConverter]::ToUInt32($packet, 0); "
+                   "if ($leaflen -lt 1 -or $leaflen -gt 65536 -or ($leaflen + 4) -ge $n) { done 19 $n }; "
+                   "$der = [byte[]]::new($n - 4 - $leaflen); "
+                   "[Array]::Copy($packet, 4 + $leaflen, $der, 0, $der.Length) } catch { done 19 $n }; "
                    "try { $cms = [System.Security.Cryptography.Pkcs.SignedCms]::new(); "
-                   "$cms.Decode($data.ToArray()) } catch { done 14 $n }; "
+                   "$cms.Decode($der) } catch { done 14 $n }; "
                    "if ($cms.SignerInfos.Count -ne 1) { done 15 $n }; "
-                   "try { $cms.CheckSignature($false) } catch { done 16 $n }; "
                    "try { $signer = $cms.SignerInfos[0].Certificate; if (!$signer) { done 17 $n }; "
+                   "$actual = $signer.RawData; if ($actual.Length -ne $leaflen) { done 16 $n }; "
+                   "for ($i = 0; $i -lt $leaflen; $i++) { if ($actual[$i] -ne $packet[4 + $i]) { done 16 $n } }; "
                    "if ($signer.Subject -ne $env:MEDIATOVIDEO_QA_PUBLISHER) { done 18 $n } } catch { done 17 $n }; "
                    "done 0 $n")
         result = subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-Command", command],
                                 env={**os.environ, "MEDIATOVIDEO_QA_PUBLISHER": publisher,
-                                     "MEDIATOVIDEO_QA_DER_BYTES": str(len(der))},
-                                input=der, capture_output=True, timeout=90, check=False)
+                                     "MEDIATOVIDEO_QA_PACKET_BYTES": str(len(packet))},
+                                input=packet, capture_output=True, timeout=90, check=False)
         diag["powershell_exit_code"] = result.returncode
-        marker = re.fullmatch(rb"MVSC1\|(0|1[1-8])\|(-?[0-9]+)", result.stdout or b"")
+        marker = re.fullmatch(rb"MVSC1\|(0|1[1-9])\|(-?[0-9]+)", result.stdout or b"")
         if not marker:
             diag["stage"] = "powershell-no-diagnostic"
             return "signer-check-unavailable", diag
         code, received = int(marker.group(1)), int(marker.group(2))
-        if (code != result.returncode or received < -1 or received > 4 * 1024 * 1024
-                or (code in {0, 14, 15, 16, 17, 18} and received != len(der))
+        if (code != result.returncode or received < -1 or received > 4 * 1024 * 1024 + 65540
+                or (code in {0, 14, 15, 16, 17, 18, 19} and received != len(packet))
                 or (code in {11, 12} and received != -1)
-                or (code == 13 and (received < 0 or received == len(der)))):
+                or (code == 13 and (received < 0 or received == len(packet)))):
             diag["stage"] = "powershell-invalid-diagnostic"
             return "signer-check-unavailable", diag
         diag["stdin_bytes_received"] = None if received == -1 else received
         stages = {0: "verified", 11: "assembly-load", 12: "stdin-read", 13: "stdin-length-mismatch",
-                  14: "cms-decode", 15: "signer-count", 16: "cms-signature-or-chain-verification",
-                  17: "signer-certificate", 18: "signer-publisher"}
+                  14: "cms-decode", 15: "signer-count", 16: "native-signer-mismatch",
+                  17: "signer-certificate", 18: "signer-publisher", 19: "input-packet-invalid"}
         diag["stage"] = stages[code]
-        status = {0: "verified", 15: "signer-structure-invalid", 17: "signer-structure-invalid",
+        status = {0: "verified", 15: "signer-structure-invalid", 16: "signer-provider-mismatch", 17: "signer-structure-invalid",
                   18: "signer-publisher-mismatch"}.get(code, "signer-check-unavailable")
         return status, diag
     except (OSError, subprocess.SubprocessError, ValueError):
@@ -232,7 +362,8 @@ def windows_vclibs_probe(program_files_x86: Path, internal_dir: Path, signature_
         result["signature_diagnostics"] = diagnostic
         if signature != "verified":
             allowed = {"signtool-unavailable", "signature-untrusted", "signer-check-unavailable",
-                       "signer-publisher-mismatch", "signer-structure-invalid", "signature-check-unavailable"}
+                       "signer-publisher-mismatch", "signer-provider-mismatch", "signer-structure-invalid",
+                       "signature-check-unavailable", "native-trust-unavailable", "native-trust-rejected"}
             raise WindowsVCLibsEvidenceError(signature if signature in allowed else "framework-signature-unverified")
         if hashlib.sha256(package.read_bytes()).hexdigest() != package_sha256:
             raise WindowsVCLibsEvidenceError("framework-package-changed")
