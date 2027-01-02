@@ -1,19 +1,19 @@
-name: Windows Store candidate 0.5.0
+name: Windows Store candidate 0.5.1
 
 on:
   push:
-    branches: [codex/windows-store-candidate-0.5.0]
+    branches: [codex/windows-store-candidate-0.5.1]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-store-candidate-0.5.0-${{ github.ref }}
+  group: windows-store-candidate-0.5.1-${{ github.ref }}
   cancel-in-progress: true
 
 env:
-  FFMPEG_RELEASE_TAG: v0.5.0-support-files
+  FFMPEG_RELEASE_TAG: v0.5.1-support-files
   FFMPEG_ASSET: windows-x64-ffmpeg-8.1.4-static.zip
   FFMPEG_ZIP_SHA256: 6f7828e0cfddd8d8f7ae625d507c77edd9de8d2186993e7e1d421aff69969739
   FFMPEG_EXE_SHA256: 99d95a7318e2996122d16e1f67e7f894deb6adfb90e837edc8696944fd973794
@@ -22,12 +22,14 @@ env:
   PUBLISHER: CN=ABA4061C-CC3C-4DD8-830A-ECE6298C8CFB
   PUBLISHER_DISPLAY_NAME: ReabowRotors
   BUNDLE: dist/Mediatovideo Converter
-  MSIX_OUT: packaging/windows/out/ReabowRotors.MediatovideoConverter_0.5.0_x64.msix
+  APP_VERSION: 0.5.1
+  WINDOWS_RUNTIME_NOTICES: packaging/runtime-notices/windows-0.5.1.txt
+  MSIX_OUT: packaging/windows/out/ReabowRotors.MediatovideoConverter_0.5.1_x64.msix
 
 jobs:
   native-x64-package:
     # Restrict manual dispatch too. Only use the standard public-repository runner.
-    if: github.event.repository.private == false && github.ref == 'refs/heads/codex/windows-store-candidate-0.5.0'
+    if: github.event.repository.private == false && github.ref == 'refs/heads/codex/windows-store-candidate-0.5.1'
     runs-on: windows-latest
     timeout-minutes: 45
     defaults:
@@ -52,6 +54,22 @@ jobs:
           python-version: "3.14.8"
           architecture: x64
 
+      - name: Validate candidate version and runtime notice input
+        shell: python
+        run: |
+          import os, sys, tomllib
+          from pathlib import Path
+          # Actions runs Python steps from a temporary script outside the checkout.
+          sys.path.insert(0, str(Path.cwd()))
+          from mediatovideo_converter import __version__
+          expected = os.environ["APP_VERSION"]
+          project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+          if project != expected or __version__ != expected:
+              raise SystemExit(f"Candidate version mismatch: project={project}, app={__version__}, expected={expected}")
+          notice = Path(os.environ["WINDOWS_RUNTIME_NOTICES"])
+          if not notice.is_file() or not notice.read_text(encoding="utf-8").strip():
+              raise SystemExit(f"Missing or empty Windows runtime notices: {notice}; prepare and verify them before building")
+
       - name: Install the pinned packager
         run: python -m pip install "pyinstaller==6.22.3"
 
@@ -59,6 +77,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Check release metadata before the binary download; the source archive is not downloaded here.
+          $sourceName = $env:FFMPEG_ASSET.Replace(".zip", "-corresponding-source.tar.xz")
+          $metadata = gh release view $env:FFMPEG_RELEASE_TAG --repo $env:GITHUB_REPOSITORY --json assets
+          if ($LASTEXITCODE) { throw "Cannot read support release metadata: $env:FFMPEG_RELEASE_TAG" }
+          $release = $metadata | ConvertFrom-Json
+          if (@($release.assets | Where-Object { $_.name -ceq $sourceName }).Count -ne 1) {
+            throw "Missing corresponding source asset $sourceName in $env:FFMPEG_RELEASE_TAG"
+          }
           gh release download $env:FFMPEG_RELEASE_TAG --repo $env:GITHUB_REPOSITORY --pattern $env:FFMPEG_ASSET --dir $env:RUNNER_TEMP
           if ($LASTEXITCODE) { throw "Missing support release or media tool ZIP" }
           $archive = Join-Path $env:RUNNER_TEMP $env:FFMPEG_ASSET
@@ -74,7 +100,6 @@ jobs:
           }
           # The bundle builder accepts one provider file. Include all upstream notices.
           $license = Join-Path $env:RUNNER_TEMP "FFMPEG-LICENSE.txt"
-          $sourceName = $env:FFMPEG_ASSET.Replace(".zip", "-corresponding-source.tar.xz")
           "Corresponding source at $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/$env:FFMPEG_RELEASE_TAG/$sourceName" | Set-Content $license
           Get-ChildItem -LiteralPath $tools -File | Sort-Object Name | ForEach-Object {
             "----- $($_.Name) -----" | Add-Content $license
@@ -91,7 +116,8 @@ jobs:
 
       - name: Build the store-managed x64 bundle
         run: |
-          python scripts/build_app.py --store-managed --ffmpeg-bin "$env:FFMPEG_BIN" --ffmpeg-license "$env:FFMPEG_LICENSE" --output-dir dist
+          python scripts/build_app.py --store-managed --ffmpeg-bin "$env:FFMPEG_BIN" --ffmpeg-license "$env:FFMPEG_LICENSE" --runtime-notices "$env:WINDOWS_RUNTIME_NOTICES" --output-dir dist
+          if ($LASTEXITCODE) { throw "Store bundle build failed" }
 
       - name: Exercise the bundled video tools with seekable stdin
         run: python packaging/windows/ffmpeg/smoke_windows.py "$env:BUNDLE/_internal/video_tools"
@@ -108,18 +134,19 @@ jobs:
           data = json.loads(report.read_text(encoding="utf-8"))
           if result.returncode or not data["ok"] or not data["frozen"] or data["path"]:
               raise SystemExit(f"Frozen self-test failed: {data.get('error', result.returncode)}")
-          if data["version"] != "0.5.0" or "AMD64" not in data["python"]:
+          if data["version"] != os.environ["APP_VERSION"] or "AMD64" not in data["python"]:
               raise SystemExit("Unexpected frozen application version or architecture")
           print("Frozen GUI and media self-test passed", data["version"], data["python"])
 
       - name: Capture the frozen main window with PrintWindow
         timeout-minutes: 3
         run: |
-          python scripts/ci/capture_windows_app.py --executable "$env:BUNDLE/Mediatovideo Converter.exe" --output "evidence/windows-main.png" --width 1440 --height 900
+          python scripts/ci/capture_windows_app.py --executable "$env:BUNDLE/Mediatovideo Converter.exe" --version "$env:APP_VERSION" --output "evidence/windows-main.png" --width 1440 --height 900
+          if ($LASTEXITCODE) { throw "Window capture failed" }
 
       - name: Stage and pack the unsigned MSIX
         run: |
-          python packaging/windows/build_msix.py build --input "$env:BUNDLE" --output "$env:MSIX_OUT" --identity-name "$env:IDENTITY_NAME" --publisher "$env:PUBLISHER" --publisher-display-name "$env:PUBLISHER_DISPLAY_NAME" --architecture x64 --stage-only
+          python packaging/windows/build_msix.py build --input "$env:BUNDLE" --output "$env:MSIX_OUT" --identity-name "$env:IDENTITY_NAME" --publisher "$env:PUBLISHER" --publisher-display-name "$env:PUBLISHER_DISPLAY_NAME" --version "$env:APP_VERSION" --architecture x64 --stage-only
           if ($LASTEXITCODE) { throw "MSIX staging failed" }
           $stage = [IO.Path]::ChangeExtension($env:MSIX_OUT, ".staging")
           $sdk = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin\*\x64\makeappx.exe"
@@ -131,7 +158,7 @@ jobs:
       - name: Check the actual MSIX identity, payload, architecture and tool hashes
         shell: python
         run: |
-          import hashlib, os, struct, zipfile
+          import hashlib, json, os, struct, zipfile
           from pathlib import Path
           from urllib.parse import unquote
           from xml.etree import ElementTree as ET
@@ -144,7 +171,7 @@ jobs:
               manifest = ET.fromstring(archive.read("AppxManifest.xml"))
               identity = manifest.find("{*}Identity")
               expected = {"Name": os.environ["IDENTITY_NAME"], "Publisher": os.environ["PUBLISHER"],
-                          "Version": "0.5.0.0", "ProcessorArchitecture": "x64"}
+                          "Version": os.environ["APP_VERSION"] + ".0", "ProcessorArchitecture": "x64"}
               if identity is None or any(identity.get(k) != v for k, v in expected.items()):
                   raise SystemExit("Unexpected MSIX identity")
               for name, pin in (("Mediatovideo Converter.exe", None),
@@ -158,8 +185,22 @@ jobs:
                       raise SystemExit(f"Unexpected tool hash for {name}")
               if archive.read(files["FFMPEG-LICENSE.txt"]) != Path(os.environ["FFMPEG_LICENSE"]).read_bytes():
                   raise SystemExit("Missing or altered provider notices")
+              if archive.read(files["RUNTIME-NOTICES.txt"]) != Path(os.environ["WINDOWS_RUNTIME_NOTICES"]).read_bytes():
+                  raise SystemExit("Missing or altered Windows runtime notices")
+              # This is evidence for later dependency mapping, not a claim of notice completeness.
+              entries = []
+              for path, stored_name in sorted(files.items()):
+                  name = path.rsplit("/", 1)[-1].lower()
+                  if (name.endswith((".dll", ".pyd", ".exe")) or "manifest" in name
+                          or "license" in name or "licence" in name or "notice" in name):
+                      data = archive.read(stored_name)
+                      entries.append({"path": path, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+              if not entries:
+                  raise SystemExit("Windows payload inventory is empty")
           digest = hashlib.sha256(package.read_bytes()).hexdigest()
           Path("evidence/SHA256SUMS.txt").write_text(f"{digest}  {package.name}\n", encoding="ascii")
+          Path("evidence/windows-payload-inventory.json").write_text(
+              json.dumps({"package": package.name, "package_sha256": digest, "files": entries}, indent=2) + "\n", encoding="utf-8")
           print("Unsigned MSIX verified", expected, digest)
 
       - name: Check the unsigned package with Defender where available
@@ -189,7 +230,7 @@ jobs:
           ARTIFACT_PASSWORD: ${{ secrets.WINDOWS_STORE_CANDIDATE_0_5_0_ARTIFACT_PASSWORD }}
         run: |
           $encrypted = "$env:MSIX_OUT.7z"
-          & 7z.exe a -t7z -mx=0 -mhe=on "-p$env:ARTIFACT_PASSWORD" $encrypted $env:MSIX_OUT
+          & 7z.exe a -t7z -mx=0 -mhe=on "-p$env:ARTIFACT_PASSWORD" $encrypted $env:MSIX_OUT "evidence/windows-payload-inventory.json"
           if ($LASTEXITCODE) { throw "7-Zip encryption failed" }
           & 7z.exe t "-p$env:ARTIFACT_PASSWORD" $encrypted
           if ($LASTEXITCODE) { throw "Encrypted archive integrity check failed" }

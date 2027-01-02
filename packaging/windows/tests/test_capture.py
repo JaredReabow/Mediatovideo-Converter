@@ -1,5 +1,8 @@
 """The Windows store capture must not crop or interpolate the real window."""
 import unittest
+from unittest import mock
+
+from scripts.ci import capture_windows_app
 
 from scripts.ci.capture_windows_app import _desktop_frame, _validate_pixels
 
@@ -21,3 +24,11 @@ class WindowFrameTests(unittest.TestCase):
             _desktop_frame(b"", 3, 2, 7, 4)
         with self.assertRaises(RuntimeError):
             _validate_pixels(bytes(32 * 32 * 4), 32, 32)
+
+
+class WindowCaptureVersionTests(unittest.TestCase):
+    def test_cli_passes_selected_version_to_capture(self):
+        args = ["capture_windows_app.py", "--executable", "app.exe", "--output", "out.png", "--version", "0.5.1"]
+        with mock.patch("sys.argv", args), mock.patch.object(capture_windows_app, "capture") as capture:
+            self.assertEqual(capture_windows_app.main(), 0)
+        self.assertEqual(capture.call_args.args[-1], "0.5.1")

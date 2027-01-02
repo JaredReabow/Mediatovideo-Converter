@@ -217,3 +217,8 @@ project history.
 - The successful 0.5.0 Windows CI job records Python 3.14.8 and PyInstaller 6.22.3. Its Python installer came from the actions/python-versions release `3.14.8-36806082737`. The downloaded archive SHA-256 was `2b7a12a17729d1833b81f84396254fb4d5b4f239fd851e6e3f4e3407fe51599c`.
 - The installer inside that archive has SHA-256 `759be887b96e736a3ca886daf8d575f18fcae1a09efab6902f42d59e8999f8ef`, matching the digest in Python.org’s Sigstore metadata. This comparison does not verify the Sigstore signature.
 - CPython’s pinned Windows build definitions and Tcl/Tk binary bundle identify candidate dependency versions and notice files. The 0.5.0 CI artifact has expired, so these inputs alone do not establish an exact inventory of the published MSIX. Inventory and hash the actual 0.5.1 payload and preserve its matching notices before submission.
+
+### Windows candidate preparation for 0.5.1
+
+- Prepared the Windows x64 candidate workflow with explicit version checks, selected runtime notice input, packaged notice verification and an encrypted executable and library hash inventory. Updated the capture helper and manual packaging examples for the new version.
+- The Windows notice inventory and corresponding-source support release remain prerequisites. No Windows candidate run or store submission has occurred.

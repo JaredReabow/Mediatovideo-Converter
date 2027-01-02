@@ -6,12 +6,16 @@ MSIX submission package. It does not publish, sign, or commit anything.
 ## Input
 
 Build the Windows onedir bundle with the existing helper first. The
-store-managed build needs the FFmpeg folder and its provider licence:
+store-managed build needs the FFmpeg folder, its provider licence, and a
+reviewed 0.5.1 runtime notice file matched to the actual packaged components.
+The notice path below is an input to the shared bundle builder; verify its
+coverage before use rather than assuming it is complete:
 
 ```powershell
 python scripts\build_app.py --store-managed `
   --ffmpeg-bin "C:\tools\ffmpeg\bin" `
-  --ffmpeg-license "C:\tools\ffmpeg\LICENSE.txt"
+  --ffmpeg-license "C:\tools\ffmpeg\LICENSE.txt" `
+  --runtime-notices "packaging\runtime-notices\windows-0.5.1.txt"
 ```
 
 The input folder must contain the application `.exe`, `_internal/STORE-MANAGED`,
@@ -31,7 +35,7 @@ value with the package identity from Partner Center > Product identity:
   "publisher_display_name": "Your Publisher Name",
   "display_name": "Mediatovideo Converter",
   "description": "Convert camera .media clips into videos.",
-  "version": "0.4.3",
+  "version": "0.5.1",
   "architecture": "x64",
   "language": "en-us",
   "min_version": "10.0.17763.0",
@@ -53,7 +57,7 @@ python packaging\windows\build_msix.py build `
   --identity-name "12345Publisher.MediatovideoConverter" `
   --publisher "CN=..." `
   --publisher-display-name "Your Publisher Name" `
-  --version 0.4.3 `
+  --version 0.5.1 `
   --architecture x64
 ```
 
@@ -108,3 +112,22 @@ Square71 71 square, Square150 150 square, Wide310x150 310 by 150, and Square310
 The package manifest references the five standard MSIX tile assets. Regenerate
 the PNGs with `rsvg-convert` and `magick`, or replace the checked-in PNGs with
 equivalent exports from the app's design source.
+
+## 0.5.1 candidate prerequisites
+
+The candidate workflow is restricted to the public repository and the
+`codex/windows-store-candidate-0.5.1` branch on the standard Windows runner.
+Before it can build, publish the `v0.5.1-support-files` release containing the
+Windows media-tools ZIP with the workflow's pinned hashes and its corresponding
+source archive. The workflow checks that the source asset exists in the same
+release; it does not download or verify that archive. Provide a reviewed,
+nonempty `packaging/runtime-notices/windows-0.5.1.txt` matched to the runtime
+actually packaged. Neither prerequisite is created by the workflow. The
+existing encrypted-transport password secret remains required.
+
+The candidate carries the selected runtime notices into the MSIX and checks them
+byte for byte. It generates a SHA-256 inventory of packaged executables,
+DLLs, Python extensions, manifests, and notice/license files, and places that
+inventory inside the encrypted artifact for subsequent provenance mapping.
+The inventory is evidence, not a determination that all notice obligations
+have been met. Review it against the exact packaged components before release.

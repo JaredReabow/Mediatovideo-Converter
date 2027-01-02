@@ -4,6 +4,8 @@ All notable changes to Mediatovideo Converter are recorded here.
 
 ## [0.5.1] — Unreleased
 
+- Prepare the Windows candidate workflow to validate the version, stage reviewed runtime notices and record packaged file hashes.
+
 - Allow Linux packaging to forward selected runtime notices and verify the staged archive payload.
 
 - Allow builders to stage explicitly selected runtime notices alongside existing FFmpeg notices. Includes a partial inventory for the 0.5.0 macOS sandbox build.

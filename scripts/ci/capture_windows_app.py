@@ -21,7 +21,6 @@ from ctypes import wintypes
 from pathlib import Path
 
 
-MAIN_TITLE = "Mediatovideo Converter 0.5.0"
 WM_CLOSE = 0x0010
 SWP_FRAMECHANGED = 0x0020
 SWP_SHOWWINDOW = 0x0040
@@ -72,7 +71,7 @@ def _window_title(user32, hwnd: int) -> str:
     return buffer.value
 
 
-def _find_process_window(user32, process_id: int, timeout: float) -> tuple[int, str]:
+def _find_process_window(user32, process_id: int, timeout: float, expected_title: str) -> tuple[int, str]:
     """Return this release's main window, excluding setup dialogs and unrelated processes."""
     WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     deadline = time.monotonic() + timeout
@@ -98,7 +97,7 @@ def _find_process_window(user32, process_id: int, timeout: float) -> tuple[int, 
                 return True
             if rect.right - rect.left < 300 or rect.bottom - rect.top < 300:
                 return True
-            if title == MAIN_TITLE:
+            if title == expected_title:
                 matches.append((int(hwnd), title))
             return True
 
@@ -240,7 +239,7 @@ def _validate_pixels(rgba: bytes, width: int, height: int) -> tuple[int, float]:
     return len(colors), ratio
 
 
-def capture(executable: Path, output: Path, width: int, height: int, timeout: float) -> None:
+def capture(executable: Path, output: Path, width: int, height: int, timeout: float, version: str) -> None:
     if sys.platform != "win32":
         raise RuntimeError("Window capture is only supported on Windows")
     if not executable.is_file():
@@ -283,10 +282,13 @@ def capture(executable: Path, output: Path, width: int, height: int, timeout: fl
 
     if min(width, height, timeout) <= 0:
         raise ValueError("Dimensions and timeout must be positive")
+    if not version.strip():
+        raise ValueError("Application version must not be empty")
+    expected_title = f"Mediatovideo Converter {version}"
     hwnd = None
     process = subprocess.Popen([str(executable)], cwd=str(executable.parent))
     try:
-        hwnd, title = _find_process_window(user32, process.pid, timeout)
+        hwnd, title = _find_process_window(user32, process.pid, timeout, expected_title)
         user32.ShowWindow(hwnd, SW_SHOWNORMAL)
         user32.SetWindowPos(hwnd, 0, 0, 0, width, height, SWP_SHOWWINDOW | SWP_FRAMECHANGED)
         user32.SetForegroundWindow(hwnd)
@@ -304,7 +306,7 @@ def capture(executable: Path, output: Path, width: int, height: int, timeout: fl
         # Recheck ownership after resizing so a recycled HWND cannot be captured.
         owner = wintypes.DWORD()
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-        if process.poll() is not None or owner.value != process.pid or _window_title(user32, hwnd) != MAIN_TITLE:
+        if process.poll() is not None or owner.value != process.pid or _window_title(user32, hwnd) != expected_title:
             raise RuntimeError("The main window changed before capture")
         rgba = _read_window_pixels(user32, gdi32, hwnd, actual_width, actual_height)
         unique, ratio = _validate_pixels(rgba, actual_width, actual_height)
@@ -336,13 +338,14 @@ def capture(executable: Path, output: Path, width: int, height: int, timeout: fl
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--executable", type=Path, required=True)
+    parser.add_argument("--version", required=True, help="Expected application version shown in the main window title.")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--width", type=int, default=1366)
     parser.add_argument("--height", type=int, default=768)
     parser.add_argument("--timeout", type=float, default=45.0)
     arguments = parser.parse_args()
     try:
-        capture(arguments.executable.resolve(), arguments.output.resolve(), arguments.width, arguments.height, arguments.timeout)
+        capture(arguments.executable.resolve(), arguments.output.resolve(), arguments.width, arguments.height, arguments.timeout, arguments.version)
     except Exception as error:
         traceback.print_exc()
         print(f"SCREENSHOT_BLOCKER={type(error).__name__}: {error}", file=sys.stderr)
