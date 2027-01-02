@@ -1,0 +1,101 @@
+name: Windows 0.5.1 runtime inventory QA
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - codex/windows-inventory-0.5.1
+
+permissions:
+  contents: read
+
+jobs:
+  runtime-inventory:
+    # Only the isolated QA branch on a public repository may run this job.
+    if: (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.event.repository.private == false && github.ref == 'refs/heads/codex/windows-inventory-0.5.1'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      QA_VERSION: 0.5.1
+      FFMPEG_ZIP_SHA256: 6f7828e0cfddd8d8f7ae625d507c77edd9de8d2186993e7e1d421aff69969739
+      FFMPEG_EXE_SHA256: 99d95a7318e2996122d16e1f67e7f894deb6adfb90e837edc8696944fd973794
+      FFPROBE_EXE_SHA256: 61670e2e79aa76135e0368bd61ae7fc49972fae40358d9393ce4d300025faed2
+    steps:
+      - name: Set isolated QA scratch path
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) { throw "RUNNER_TEMP is unavailable" }
+          $root = Join-Path $env:RUNNER_TEMP "mediatovideo-runtime-qa-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          "QA_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14.8"
+          architecture: x64
+      - name: Check the QA-only inputs
+        run: |
+          if ($env:PROCESSOR_ARCHITECTURE -ne "AMD64") { throw "Native x64 is required" }
+          if (Test-Path -LiteralPath $env:QA_ROOT) { throw "QA scratch path already exists" }
+          New-Item -ItemType Directory -Path $env:QA_ROOT | Out-Null
+          "$env:GITHUB_RUN_ID/$env:GITHUB_RUN_ATTEMPT" | Set-Content -LiteralPath "$env:QA_ROOT/.runtime-qa-owner"
+          $notice = Get-Content -Raw -Encoding UTF8 packaging/runtime-notices/windows-0.5.1-candidate.txt
+          if ($notice -notmatch 'FOR CANDIDATE TESTING ONLY') { throw "Expected the provisional QA-only notice" }
+          python -c "from mediatovideo_converter import __version__; assert __version__ == '0.5.1'"
+          if ($LASTEXITCODE) { throw "Unexpected application version" }
+          python -m pip install "pyinstaller==6.22.3"
+          if ($LASTEXITCODE) { throw "PyInstaller install failed" }
+      - name: Obtain pinned public media tools
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.5.0-support-files --repo $env:GITHUB_REPOSITORY --pattern windows-x64-ffmpeg-8.1.4-static.zip --dir "$env:QA_ROOT"
+          if ($LASTEXITCODE) { throw "Cannot download the public support ZIP" }
+          $zip = Join-Path $env:QA_ROOT "windows-x64-ffmpeg-8.1.4-static.zip"
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $env:FFMPEG_ZIP_SHA256) { throw "Unexpected media ZIP hash" }
+          $tools = Join-Path $env:QA_ROOT "tools"
+          Expand-Archive -LiteralPath $zip -DestinationPath $tools
+          foreach ($pair in @(@("ffmpeg.exe", $env:FFMPEG_EXE_SHA256), @("ffprobe.exe", $env:FFPROBE_EXE_SHA256))) {
+            if ((Get-FileHash (Join-Path $tools "bin/$($pair[0])") -Algorithm SHA256).Hash -ne $pair[1]) { throw "Unexpected media executable hash" }
+          }
+          $license = Join-Path $env:QA_ROOT "FFMPEG-LICENSE.txt"
+          "Corresponding source: https://github.com/JaredReabow/Mediatovideo-Converter/releases/tag/v0.5.0-support-files" | Set-Content $license
+          Get-ChildItem -LiteralPath $tools -File | Sort-Object Name | ForEach-Object {
+            "----- $($_.Name) -----" | Add-Content $license
+            Get-Content -Raw -LiteralPath $_.FullName | Add-Content $license
+          }
+      - name: Build a provisional unsigned package
+        run: |
+          $tools = Join-Path $env:QA_ROOT "tools/bin"
+          $license = Join-Path $env:QA_ROOT "FFMPEG-LICENSE.txt"
+          $notice = "packaging/runtime-notices/windows-0.5.1-candidate.txt"
+          python scripts/build_app.py --store-managed --ffmpeg-bin "$tools" --ffmpeg-license "$license" --runtime-notices "$notice" --output-dir "$env:QA_ROOT/dist" --work-dir "$env:QA_ROOT/work"
+          if ($LASTEXITCODE) { throw "QA bundle failed" }
+          python packaging/windows/build_msix.py build --input "$env:QA_ROOT/dist/Mediatovideo Converter" --output "$env:QA_ROOT/qa.msix" --identity-name "QA.MediatovideoConverter" --publisher "CN=Mediatovideo QA" --publisher-display-name "QA only" --version "$env:QA_VERSION" --architecture x64 --stage-only
+          if ($LASTEXITCODE) { throw "QA staging failed" }
+          $sdk = Join-Path ${env:ProgramFiles(x86)} "Windows Kits/10/bin/*/x64/makeappx.exe"
+          $makeappx = Get-ChildItem $sdk | Sort-Object FullName | Select-Object -Last 1
+          if (!$makeappx) { throw "MakeAppx unavailable" }
+          & $makeappx.FullName pack /d "$env:QA_ROOT/qa.staging" /p "$env:QA_ROOT/qa.msix" /h SHA256 /o
+          if ($LASTEXITCODE) { throw "QA MSIX failed" }
+      - name: Create sanitised runtime inventory
+        run: |
+          $pythonRoot = python -c "import sys; print(sys.base_prefix)"
+          if ($LASTEXITCODE) { throw "Cannot locate Python" }
+          python scripts/ci/inventory_windows_runtime.py --package "$env:QA_ROOT/qa.msix" --stage "$env:QA_ROOT/qa.staging" --origin "python=$pythonRoot" --origin "system=$env:SystemRoot/System32" --origin "media=$env:QA_ROOT/tools/bin" --runtime-notices "packaging/runtime-notices/windows-0.5.1-candidate.txt" --ffmpeg-notices "$env:QA_ROOT/FFMPEG-LICENSE.txt" --output "$env:QA_ROOT/runtime-inventory.json" --emit-log
+          if ($LASTEXITCODE) { throw "Runtime inventory failed" }
+      - name: Remove QA scratch files
+        if: always()
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:QA_ROOT)) { Write-Host "No QA scratch path was set"; exit 0 }
+          $parent = [IO.Path]::GetFullPath((Split-Path -Parent $env:QA_ROOT)).TrimEnd([IO.Path]::DirectorySeparatorChar)
+          $temp = [IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd([IO.Path]::DirectorySeparatorChar)
+          if (![String]::Equals($parent, $temp, [StringComparison]::OrdinalIgnoreCase)) { throw "Unexpected QA scratch location" }
+          $marker = Join-Path $env:QA_ROOT ".runtime-qa-owner"
+          if (Test-Path -LiteralPath $env:QA_ROOT) {
+            if (!(Test-Path -LiteralPath $marker) -or (Get-Content -Raw $marker).Trim() -ne "$env:GITHUB_RUN_ID/$env:GITHUB_RUN_ATTEMPT") { throw "QA scratch ownership is unverified" }
+            Remove-Item -LiteralPath $env:QA_ROOT -Recurse -Force
+          }

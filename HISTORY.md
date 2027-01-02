@@ -227,3 +227,7 @@ project history.
 
 - Preserved version-matched Python, PyInstaller and CPython Tcl/Tk notice texts in an explicitly incomplete testing-only compilation. Its recorded upstream hashes are protected from line-ending conversion.
 - The production candidate workflow rejects that provisional compilation and requires a separately reviewed final runtime notice file. Build and inspect the Windows payload before preparing that file or submitting a release.
+
+### Windows runtime inventory QA preparation
+
+- Added a restricted QA workflow and metadata inventory helper for an unsigned package with provisional notices. The workflow logs sanitised hashes and runtime metadata; it does not publish the package or upload an artifact. Windows execution and final notices remain pending.
