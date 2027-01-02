@@ -92,6 +92,10 @@ jobs:
           if data.get("version") != os.environ["QA_VERSION"] or "AMD64" not in data.get("python", ""):
               raise SystemExit("Unexpected frozen application version or architecture")
           print("Frozen self-test passed with cleared PATH")
+      - name: Record VCLibs SDK identity and packaged PE imports
+        run: |
+          python scripts/ci/windows_framework_evidence.py --internal "$env:QA_ROOT/dist/Mediatovideo Converter/_internal" --output "$env:QA_ROOT/framework-evidence.json" --emit-log
+          if ($LASTEXITCODE) { throw "Framework evidence collection failed" }
       - name: Stage and pack provisional MSIX
         run: |
           python packaging/windows/build_msix.py build --input "$env:QA_ROOT/dist/Mediatovideo Converter" --output "$env:QA_ROOT/qa.msix" --identity-name "QA.MediatovideoConverter" --publisher "CN=Mediatovideo QA" --publisher-display-name "QA only" --version "$env:QA_VERSION" --architecture x64 --stage-only
