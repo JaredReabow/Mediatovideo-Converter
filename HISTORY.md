@@ -206,3 +206,8 @@ project history.
 
 - Added an optional notice input to the Linux paid packager. It forwards the selected file to the shared builder and verifies the original notice bytes in the bundle and staged payload before creating the archive.
 - This is preparation work. The Linux runtime inventory and matching notice file still need verification on the release platform.
+
+### Linux release environment inventory for 0.5.1
+
+- The converter test VM retains Python 3.14.11, PyInstaller 6.22.3 and Tcl/Tk 8.6; the Tcl patch level is 8.6.14. It also reports OpenSSL 3.0.13, SQLite 3.45.1 and zlib 1.3. These are current environment versions and are not proof of the contents of the previously published archive.
+- Existing FFmpeg executables in the retained workspace are from earlier 0.4.3 builds. The new release must use verified media tools with matching source and notices. The test VM was stopped after the inventory and the Docker context was unchanged.
