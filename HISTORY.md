@@ -259,3 +259,7 @@ project history.
 
 - Updated only x64 Store package staging to declare the observed retail VCLibs framework and omit the two private VCRUNTIME DLLs from the package, retaining them in the tested frozen bundle. Packaged installation and loader behavior remain unverified.
 - Added safeguards against overlapping source/staging directories and checks on the actual packed MSIX. Unverified x86 and ARM64 Store staging is refused.
+
+### Windows production inventory gate
+
+- Added a version-pinned 24-file native dependency baseline and a production package comparison against the tested bundle and staging output. Final notices and installed-package testing remain open.

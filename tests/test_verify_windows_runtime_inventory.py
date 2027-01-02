@@ -9,6 +9,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -26,6 +27,8 @@ class WindowsRuntimeVerificationTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.stage = self.root / "stage"
         self.stage.mkdir()
+        self.bundle = self.root / "bundle"
+        self.bundle.mkdir()
         self.qa_path = self.root / "qa.json"
         self.production_path = self.root / "production.json"
         self.package = self.root / "candidate.msix"
@@ -43,7 +46,8 @@ class WindowsRuntimeVerificationTests(unittest.TestCase):
         self.qa_hash = ""
 
     def write_evidence(self) -> None:
-        qa_doc = {"runtime_files": [{"payload": k, "sha256": digest(v)} for k, v in self.qa_files.items()]}
+        qa_doc = {"runtime_files": [{"payload": k, "sha256": digest(v)} for k, v in self.qa_files.items()
+                                   if k not in ("Mediatovideo Converter.exe", "_internal/base_library.zip")]}
         self.qa_path.write_text(json.dumps(qa_doc), encoding="utf-8")
         self.qa_hash = digest(self.qa_path.read_bytes())
         self.prod_files["_internal/STORE-MANAGED"] = b"marker"
@@ -52,6 +56,9 @@ class WindowsRuntimeVerificationTests(unittest.TestCase):
                 destination = self.stage / path
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.write_bytes(data)
+                bundle_copy = self.bundle / path
+                bundle_copy.parent.mkdir(parents=True, exist_ok=True)
+                bundle_copy.write_bytes(data)
                 archive.writestr(path.replace(" ", "%20"), data)
         entries = [{"path": k, "size": len(v), "sha256": digest(v)} for k, v in self.prod_files.items()
                    if k.lower().endswith((".dll", ".pyd", ".exe"))]
@@ -59,15 +66,68 @@ class WindowsRuntimeVerificationTests(unittest.TestCase):
                                                     "files": entries}), encoding="utf-8")
 
     def verify(self) -> int:
-        return verifier.windows_runtime_verify(self.qa_path, self.qa_hash, self.production_path,
-                                               self.package, self.stage)
+        with mock.patch.object(verifier.build_msix, "inspect_package", return_value={"status": "passed"}):
+            return verifier.windows_runtime_verify(self.qa_path, self.qa_hash, self.production_path,
+                                                   self.package, self.stage, self.bundle)
 
-    def test_generated_variance_is_allowed_but_actual_stage_bytes_are_verified(self) -> None:
+    def test_generated_variance_from_qa_is_allowed_but_all_candidate_copies_must_match(self) -> None:
         self.write_evidence()
         self.assertEqual(self.verify(), 4)
         (self.stage / "_internal/base_library.zip").write_bytes(b"tampered")
         with self.assertRaises(verifier.WindowsRuntimeVerificationError):
             self.verify()
+        (self.stage / "_internal/base_library.zip").write_bytes(self.prod_files["_internal/base_library.zip"])
+        for path in ("Mediatovideo Converter.exe", "_internal/base_library.zip"):
+            bundle_path = self.bundle / path
+            bundle_path.write_bytes(b"tampered")
+            with self.subTest(path=path), self.assertRaisesRegex(verifier.WindowsRuntimeVerificationError, "frozen bundle"):
+                self.verify()
+            bundle_path.write_bytes(self.prod_files[path])
+
+    def test_missing_or_unsafe_bundle_root_fails(self) -> None:
+        self.write_evidence()
+        bundle_zip = self.bundle / "_internal/base_library.zip"
+        bundle_zip.unlink()
+        with self.assertRaisesRegex(verifier.WindowsRuntimeVerificationError, "missing or empty"):
+            self.verify()
+        bundle_zip.write_bytes(self.prod_files["_internal/base_library.zip"])
+        with mock.patch.object(Path, "is_junction", lambda path: path.name == "_internal"):
+            with self.assertRaisesRegex(verifier.WindowsRuntimeVerificationError, "unsafe"):
+                self.verify()
+
+    def test_existing_package_inspector_is_required(self) -> None:
+        self.write_evidence()
+        with mock.patch.object(verifier.build_msix, "inspect_package", side_effect=verifier.build_msix.PackagingError("unsafe")) as inspect:
+            with self.assertRaisesRegex(verifier.WindowsRuntimeVerificationError, "package evidence"):
+                verifier.windows_runtime_verify(self.qa_path, self.qa_hash, self.production_path,
+                                                self.package, self.stage, self.bundle)
+            inspect.assert_called_once_with(self.package)
+
+    def test_real_trusted_baseline_is_pinned_and_drives_24_file_gate(self) -> None:
+        data = verifier.TRUSTED_QA_BASELINE_PATH.read_bytes()
+        self.assertEqual(digest(data), verifier.TRUSTED_QA_BASELINE_SHA256)
+        baseline = json.loads(data)
+        self.assertEqual(baseline["qa_run"], "53324894671")
+        self.assertEqual(baseline["source_inventory_sha256"], "dc323e6746bfa2a47e572967678db3951ca4ac18b90b7aeacdcb2e7318b87771")
+        native = verifier.windows_runtime_inventory_entries(baseline, "runtime_files", "payload")
+        self.assertEqual(len(native), 24)
+        self.assertFalse(any("vcruntime" in path.lower() for path in native))
+        actual = {**native, "Mediatovideo Converter.exe": digest(b"app"), "_internal/base_library.zip": digest(b"zip")}
+        actual_doc = {"package_sha256": "b" * 64,
+                      "runtime_files": [{"payload": path, "sha256": sha} for path, sha in actual.items()]}
+        production = {"package_sha256": "b" * 64,
+                      "files": [{"path": path, "sha256": sha} for path, sha in actual.items()
+                                if path != "_internal/base_library.zip"]}
+        self.production_path.write_text(json.dumps(production))
+        with mock.patch.object(verifier.build_msix, "inspect_package", return_value={"status": "passed"}), mock.patch.object(
+            verifier, "windows_inventory_package", return_value=actual_doc
+        ), mock.patch.object(verifier, "windows_runtime_checked_hash", side_effect=lambda root, path: actual[path]):
+            self.assertEqual(verifier.windows_runtime_verify_candidate(self.production_path, self.package, self.stage, self.bundle), 24)
+        bad_baseline = self.root / "tampered.json"
+        bad_baseline.write_bytes(data + b" ")
+        with mock.patch.object(verifier, "TRUSTED_QA_BASELINE_PATH", bad_baseline):
+            with self.assertRaisesRegex(verifier.WindowsRuntimeVerificationError, "QA inventory SHA-256 mismatch"):
+                verifier.windows_runtime_verify_candidate(self.production_path, self.package, self.stage, self.bundle)
 
     def test_reference_digest_is_required_before_comparison(self) -> None:
         self.write_evidence()

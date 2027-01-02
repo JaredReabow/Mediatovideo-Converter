@@ -43,7 +43,14 @@ class CandidateWorkflowTests(unittest.TestCase):
         self.assertLess(source_check, text.index('gh release download $env:FFMPEG_RELEASE_TAG'))
         self.assertIn("$encrypted $env:MSIX_OUT \"evidence/windows-payload-inventory.json\"", text)
         self.assertNotIn("            evidence/windows-payload-inventory.json\n", text)
-        for name in ("Validate candidate version and runtime notice input", "Run the frozen application self-test with PATH cleared", "Check the actual MSIX identity, payload, architecture and tool hashes"):
+        gate = text.index("      - name: Verify candidate against the pinned QA runtime")
+        self.assertLess(text.index('Path("evidence/windows-payload-inventory.json").write_text'), gate)
+        self.assertLess(gate, text.index("      - name: Check the unsigned package with Defender"))
+        self.assertLess(gate, text.index("      - name: Encrypt and test transient MSIX transport"))
+        gate_script = workflow_python_step("Verify candidate against the pinned QA runtime")
+        self.assertIn("verifier.windows_runtime_verify_candidate(", gate_script)
+        self.assertIn('package.with_suffix(".staging"), Path(os.environ["BUNDLE"])', gate_script)
+        for name in ("Validate candidate version and runtime notice input", "Run the frozen application self-test with PATH cleared", "Check the actual MSIX identity, payload, architecture and tool hashes", "Verify candidate against the pinned QA runtime"):
             compile(workflow_python_step(name), name, "exec")
 
     def test_version_and_notice_input_guard(self):

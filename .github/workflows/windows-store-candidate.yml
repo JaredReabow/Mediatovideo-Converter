@@ -218,6 +218,22 @@ jobs:
               json.dumps({"package": package.name, "package_sha256": digest, "files": entries}, indent=2) + "\n", encoding="utf-8")
           print("Unsigned MSIX verified", expected, digest)
 
+      - name: Verify candidate against the pinned QA runtime
+        shell: python
+        run: |
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path("scripts/ci").resolve()))
+          import verify_windows_runtime_inventory as verifier
+          package = Path(os.environ["MSIX_OUT"])
+          try:
+              count = verifier.windows_runtime_verify_candidate(
+                  Path("evidence/windows-payload-inventory.json"), package,
+                  package.with_suffix(".staging"), Path(os.environ["BUNDLE"]))
+          except verifier.WindowsRuntimeVerificationError as error:
+              raise SystemExit(f"Candidate runtime gate failed: {error}")
+          print(f"Pinned QA runtime verified: {count} native files")
+
       - name: Check the unsigned package with Defender where available
         run: |
           $scan = "Not scanned. Defender was unavailable or the runner has exclusions."

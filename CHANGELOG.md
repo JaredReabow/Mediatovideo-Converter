@@ -10,6 +10,7 @@ All notable changes to Mediatovideo Converter are recorded here.
 - Prepare a provisional static-dependency notice supplement and QA tools for checking Windows framework evidence and final package inventories. Production review remains pending.
 - Add a QA-only check for the signed Windows SDK runtime framework and its exported functions.
 - Configure x64 Windows Store packages to use the verified Microsoft VCLibs framework dependency rather than embedding private VCRUNTIME DLLs. Packaged installation testing is pending.
+- Add a pinned 24-file Windows QA inventory gate for the production candidate; release verification remains pending.
 
 - Prepare the Windows candidate workflow to validate the version, stage reviewed runtime notices and record packaged file hashes.
 

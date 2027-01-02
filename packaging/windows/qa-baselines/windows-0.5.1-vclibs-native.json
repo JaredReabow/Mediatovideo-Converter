@@ -1,0 +1,104 @@
+{
+  "application_version": "0.5.1",
+  "qa_run": "53324894671",
+  "runtime_files": [
+    {
+      "payload": "_internal/_bz2.pyd",
+      "sha256": "b02f580daa0b390b2228d2a8186ef119be658c89cc64d0bd909550786ed993f2"
+    },
+    {
+      "payload": "_internal/_ctypes.pyd",
+      "sha256": "b96680c6bcad9e9403711ec0977866325e8e5aab93b56e83c3df6280ae72a82a"
+    },
+    {
+      "payload": "_internal/_decimal.pyd",
+      "sha256": "196c42414c16e804874988783b8a356bf1d012d32e99efbc6e360e94920c46ec"
+    },
+    {
+      "payload": "_internal/_hashlib.pyd",
+      "sha256": "5dee7b9fff3e6d0abe20601b9e62f3a14cd048167ee0b80781131dc81dec9469"
+    },
+    {
+      "payload": "_internal/_lzma.pyd",
+      "sha256": "9099ef451fe61d8feef9e02894902b88fdc8ee404e3f8b7412b150878c973803"
+    },
+    {
+      "payload": "_internal/_queue.pyd",
+      "sha256": "1e2e1ede7eeaf30a80ece546420dec67a02716e25d3a7c638e4deb0c21e973a1"
+    },
+    {
+      "payload": "_internal/_socket.pyd",
+      "sha256": "18a77c4e1f4a71ca60b9dbbba809e98cd324f3e1470d091689b87754a8c65588"
+    },
+    {
+      "payload": "_internal/_ssl.pyd",
+      "sha256": "49df86fe76ed8fd97bb11a485286b49f5f5ebe953383648976a39c9de6f0524d"
+    },
+    {
+      "payload": "_internal/_tkinter.pyd",
+      "sha256": "36675f9038cc1f1fea08b68ef38c5da94b41efbcd3a421421198f49f01afd8d0"
+    },
+    {
+      "payload": "_internal/_uuid.pyd",
+      "sha256": "7e2cdd954b44b1be1fac1c354f774dab5f5becfce59688e62338427b125c62bf"
+    },
+    {
+      "payload": "_internal/_wmi.pyd",
+      "sha256": "5366924c1c96d9c9f82f95967fbf73244d4b4930f39103d7e7ba2b01046e0a46"
+    },
+    {
+      "payload": "_internal/_zstd.pyd",
+      "sha256": "526d977236cc63895902977f216bf3ca93a4233489240656b295eafb6f518d07"
+    },
+    {
+      "payload": "_internal/libcrypto-3.dll",
+      "sha256": "75495fe0e079ab00d49be740d3c710a0b94e3f74f9648cb7cc9f768fc7f52319"
+    },
+    {
+      "payload": "_internal/libffi-8.dll",
+      "sha256": "eff52743773eb550fcc6ce3efc37c85724502233b6b002a35496d828bd7b280a"
+    },
+    {
+      "payload": "_internal/libssl-3.dll",
+      "sha256": "8957182a9c385bfd9f3f790921de2ddc614cf91f99edbed4e9e5446a46504e32"
+    },
+    {
+      "payload": "_internal/libtommath.dll",
+      "sha256": "2d760fefb452665b6af8c8d9d29f3a8378f10fc0847cdd9938ea0cb5edf1d573"
+    },
+    {
+      "payload": "_internal/python314.dll",
+      "sha256": "854fe7549eb4b2ac478935a38ae2ca1b774c6fdc3d87f0263fbd697ff86d7149"
+    },
+    {
+      "payload": "_internal/select.pyd",
+      "sha256": "a341519a00befc3b86dfddf5938915fed52ded1ad5aab518c57d0b3c8969e835"
+    },
+    {
+      "payload": "_internal/tcl90.dll",
+      "sha256": "a1fb45f963b05cb083a97df1449c2023b484eb921d40a463da7501b0f60e0f70"
+    },
+    {
+      "payload": "_internal/tcl9tk90.dll",
+      "sha256": "31f625c52e65d29d126e710ed8bab2ec964cb770e4fc59bc329dfff02cb6ddcf"
+    },
+    {
+      "payload": "_internal/unicodedata.pyd",
+      "sha256": "0527fee5192ab4567451d1296533600661571f6ebf9e8f4e0f60b63a4a4fd2e8"
+    },
+    {
+      "payload": "_internal/video_tools/ffmpeg.exe",
+      "sha256": "99d95a7318e2996122d16e1f67e7f894deb6adfb90e837edc8696944fd973794"
+    },
+    {
+      "payload": "_internal/video_tools/ffprobe.exe",
+      "sha256": "61670e2e79aa76135e0368bd61ae7fc49972fae40358d9393ce4d300025faed2"
+    },
+    {
+      "payload": "_internal/zlib1.dll",
+      "sha256": "f07195206534ebb1fe75093d4ec6c54a7a9227281b0c09d2113465b71da9e900"
+    }
+  ],
+  "schema": 1,
+  "source_inventory_sha256": "dc323e6746bfa2a47e572967678db3951ca4ac18b90b7aeacdcb2e7318b87771"
+}
