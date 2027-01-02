@@ -1,0 +1,172 @@
+"""Fixture tests for signed SDK framework export evidence."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import sys
+import tempfile
+import types
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+from xml.etree import ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import windows_vclibs_exports as probe  # noqa: E402
+
+
+class VCLibsExportEvidenceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.internal = self.root / "private" / "_internal"
+        self.internal.mkdir(parents=True)
+        self.package = self.root / probe._APPX
+        self.package.parent.mkdir(parents=True)
+        self.identity = {"name": "Microsoft.VCLibs.140.00.UWPDesktop", "publisher": "CN=Microsoft Corporation",
+                         "min_version": "14.0.33728.0"}
+        self.sdk = {"status": "available", "identity": self.identity, "sha256": "a" * 64}
+        self.imports = {"status": "available", "files": [{"imports": [
+            {"dll": "VCRUNTIME140.dll", "delay_load": False, "symbols": ["memcpy", "ordinal:7"]},
+            {"dll": "VCRUNTIME140.dll", "delay_load": True, "symbols": ["later"]},
+            {"dll": "api-ms-win-crt-runtime-l1-1-0.dll", "delay_load": False, "symbols": ["ignored"]},
+        ]}]}
+        self.exports = {"memcpy": False, "ordinal:7": False, "later": False}
+
+    def write_package(self, *, name=None, publisher=None, architecture="x64", version="14.0.33728.0",
+                      framework="true", dll=True, duplicate=False, bad_block=False) -> None:
+        manifest = ET.Element("Package")
+        ET.SubElement(manifest, "Identity", Name=name or self.identity["name"], Publisher=publisher or self.identity["publisher"],
+                      ProcessorArchitecture=architecture, Version=version)
+        ET.SubElement(ET.SubElement(manifest, "Properties"), "Framework").text = framework
+        contents = {"AppxManifest.xml": ET.tostring(manifest)}
+        if dll:
+            contents["VCRUNTIME140.dll"] = b"synthetic PE bytes"
+        blockmap = ET.Element("BlockMap", HashMethod=probe._HASH_METHOD)
+        for filename, data in contents.items():
+            file_node = ET.SubElement(blockmap, "File", Name=filename, Size=str(len(data)))
+            for start in range(0, len(data), 65536):
+                block_hash = base64.b64encode(hashlib.sha256(data[start:start + 65536]).digest()).decode()
+                ET.SubElement(file_node, "Block", Hash="A" * 44 if bad_block else block_hash)
+        contents["AppxBlockMap.xml"] = ET.tostring(blockmap)
+        with zipfile.ZipFile(self.package, "w") as z:
+            for filename, data in contents.items():
+                z.writestr(filename, data)
+            if duplicate:
+                z.writestr("vcruntime140.DLL", b"different")
+
+    def run_probe(self, signature="verified") -> dict:
+        with mock.patch.object(probe, "windows_framework_manifest", return_value=self.sdk), mock.patch.object(
+            probe, "windows_framework_pe_imports", return_value=self.imports
+        ), mock.patch.object(probe, "windows_vclibs_exports", return_value=self.exports):
+            return probe.windows_vclibs_probe(self.root, self.internal,
+                                               signature_check=lambda *args: signature)
+
+    def test_signed_matching_sdk_and_all_import_types(self) -> None:
+        self.write_package()
+        result = self.run_probe()
+        self.assertEqual(result["status"], "static-export-match")
+        self.assertEqual(result["package_sha256"], hashlib.sha256(self.package.read_bytes()).hexdigest())
+        self.assertEqual(result["package_identity"]["version"], "14.0.33728.0")
+        self.assertEqual(result["dlls"], [{"dll": "vcruntime140.dll", "sha256": hashlib.sha256(b"synthetic PE bytes").hexdigest(),
+                                           "imports": 3, "missing": 0, "forwarded": 0}])
+        self.assertNotIn(str(self.root), str(result))
+        self.assertNotIn("memcpy", str(result))
+
+    def test_untrusted_signature_never_produces_match(self) -> None:
+        self.write_package()
+        for status in ("signature-untrusted", "signtool-unavailable", "signer-publisher-mismatch", "signer-check-unavailable"):
+            with self.subTest(status=status):
+                result = self.run_probe(status)
+                self.assertEqual((result["status"], result["reason"]), ("unavailable", status))
+
+    def test_mismatched_identity_architecture_version_and_framework_fail(self) -> None:
+        for kwargs, reason in (({"name": "Wrong"}, "framework-identity-mismatch"),
+                               ({"publisher": "CN=Wrong"}, "framework-identity-mismatch"),
+                               ({"architecture": "x86"}, "framework-architecture-mismatch"),
+                               ({"version": "14.0.33727.0"}, "framework-version-too-old"),
+                               ({"version": "14.bad"}, "invalid-package-version"),
+                               ({"framework": "false"}, "framework-identity-invalid")):
+            with self.subTest(kwargs=kwargs):
+                self.write_package(**kwargs)
+                self.assertEqual(self.run_probe()["reason"], reason)
+
+    def test_duplicate_missing_or_tampered_package_member_fails(self) -> None:
+        for kwargs, reason in (({"duplicate": True}, "duplicate-package-entry"),
+                               ({"dll": False}, "framework-runtime-dll-missing-or-ambiguous"),
+                               ({"bad_block": True}, "package-blockmap-hash-mismatch")):
+            with self.subTest(kwargs=kwargs):
+                self.write_package(**kwargs)
+                self.assertEqual(self.run_probe()["reason"], reason)
+
+    def test_missing_or_forwarded_export_never_passes(self) -> None:
+        self.write_package()
+        del self.exports["later"]
+        result = self.run_probe()
+        self.assertEqual((result["status"], result["dlls"][0]["missing"]), ("mismatch", 1))
+        self.exports["later"] = True
+        result = self.run_probe()
+        self.assertEqual((result["status"], result["dlls"][0]["forwarded"]), ("mismatch", 1))
+
+    def test_unavailable_sdk_or_imports_fails_closed(self) -> None:
+        self.write_package()
+        self.sdk["status"] = "unavailable"
+        self.assertEqual(self.run_probe()["reason"], "sdk-identity-unavailable")
+        self.sdk["status"] = "available"
+        self.imports["status"] = "incomplete"
+        self.assertEqual(self.run_probe()["reason"], "packaged-imports-unavailable")
+
+    def test_export_parser_distinguishes_names_ordinals_and_forwarders(self) -> None:
+        symbols = [types.SimpleNamespace(ordinal=7, name=b"memcpy", forwarder=None),
+                   types.SimpleNamespace(ordinal=8, name=b"later", forwarder=b"OTHER.Target")]
+        pe = types.SimpleNamespace(FILE_HEADER=types.SimpleNamespace(Machine=0x8664),
+                                   DIRECTORY_ENTRY_EXPORT=types.SimpleNamespace(symbols=symbols),
+                                   parse_data_directories=lambda **kwargs: None, close=lambda: None)
+        fake = types.SimpleNamespace(PE=lambda **kwargs: pe, DIRECTORY_ENTRY={"IMAGE_DIRECTORY_ENTRY_EXPORT": 0})
+        with mock.patch.dict(sys.modules, {"pefile": fake}):
+            self.assertEqual(probe.windows_vclibs_exports(b"fixture"),
+                             {"memcpy": False, "ordinal:7": False, "later": True, "ordinal:8": True})
+            pe.FILE_HEADER.Machine = 0x14c
+            with self.assertRaisesRegex(probe.WindowsVCLibsEvidenceError, "framework-dll-architecture-mismatch"):
+                probe.windows_vclibs_exports(b"fixture")
+
+    def test_actual_signature_wrapper_requires_signtool_and_signer_match(self) -> None:
+        sdk_tool = self.root / "Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe"
+        sdk_tool.parent.mkdir(parents=True)
+        sdk_tool.write_bytes(b"fixture")
+        self.write_package()
+        with mock.patch.dict(probe.os.environ, {"SystemRoot": str(self.root / "Windows")}), mock.patch.object(
+            probe.subprocess, "run", side_effect=[types.SimpleNamespace(returncode=0),
+                                                    types.SimpleNamespace(returncode=2)]
+        ) as run:
+            status = probe.windows_vclibs_signature(self.package, self.root, self.identity["publisher"])
+        self.assertEqual(status, "signer-publisher-mismatch")
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_args_list[0].args[0][1:3], ["verify", "/pa"])
+        self.assertTrue(all(call.kwargs["capture_output"] for call in run.call_args_list))
+        with mock.patch.object(probe.subprocess, "run", return_value=types.SimpleNamespace(returncode=1)):
+            self.assertEqual(probe.windows_vclibs_signature(self.package, self.root, "publisher"), "signature-untrusted")
+
+    def test_multiblock_member_is_checked_in_64k_chunks(self) -> None:
+        data = b"a" * 65536 + b"tail"
+        blockmap = ET.Element("BlockMap", HashMethod=probe._HASH_METHOD)
+        item = ET.SubElement(blockmap, "File", Name="runtime.dll", Size=str(len(data)))
+        for chunk in (data[:65536], data[65536:]):
+            ET.SubElement(item, "Block", Hash=base64.b64encode(hashlib.sha256(chunk).digest()).decode())
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("runtime.dll", data)
+            archive.writestr("AppxBlockMap.xml", ET.tostring(blockmap))
+        with zipfile.ZipFile(io.BytesIO(buffer.getvalue())) as archive:
+            members = probe.windows_vclibs_members(archive)
+            blocks = probe.windows_vclibs_blockmap(archive, members)
+            self.assertEqual(probe.windows_vclibs_verified_member(archive, members, blocks, "runtime.dll"), data)
+
+
+if __name__ == "__main__":
+    unittest.main()
