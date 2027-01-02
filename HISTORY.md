@@ -190,3 +190,7 @@ project history.
 
 - Microsoft confirmed the Windows x64 edition is available. The [public listing](https://apps.microsoft.com/detail/9nf5wrhr0t4l) identifies ReabowRotors as publisher and offers the app for A$2.10 in Australia.
 - Updated the product site and installation guide with the Microsoft Store link. Storefront verification did not include a purchase or a Store-origin install.
+
+### Linux source-kit links, 2027-01-02
+
+- Added version-labelled links to the published Linux 0.5.1 and 0.5.0 FFmpeg source kits on the product site.

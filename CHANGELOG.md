@@ -2,6 +2,10 @@
 
 All notable changes to Mediatovideo Converter are recorded here.
 
+## [Unreleased]
+
+- Added links to the Linux 0.5.1 and 0.5.0 FFmpeg source kits on the product site.
+
 ## [0.5.0] — 2026-12-30
 
 - Released [Windows x64 on the Microsoft Store](https://apps.microsoft.com/detail/9nf5wrhr0t4l) on 31 December 2026.

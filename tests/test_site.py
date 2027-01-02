@@ -78,6 +78,7 @@ class SiteTests(unittest.TestCase):
             REPO,
             REPO + "/issues",
             REPO + "/releases/tag/v0.5.0-support-files",
+            REPO + "/releases/tag/v0.5.1-support-files",
             "https://jaredreabow.itch.io/mediatovideo-converter",
             "https://apps.microsoft.com/detail/9nf5wrhr0t4l",
         })
@@ -119,6 +120,16 @@ class SiteTests(unittest.TestCase):
         self.assertIn("https://jaredreabow.itch.io/mediatovideo-converter", links)
         self.assertIn("https://apps.microsoft.com/detail/9nf5wrhr0t4l", links)
         self.assertIn(REPO + "/releases/tag/v0.5.0-support-files", links)
+        self.assertIn(REPO + "/releases/tag/v0.5.1-support-files", links)
+
+    def test_linux_source_kit_labels_match_release_links(self):
+        html = (SITE / "index.html").read_text(encoding="utf-8")
+        for version in ("0.5.1", "0.5.0"):
+            link = REPO + f"/releases/tag/v{version}-support-files"
+            self.assertRegex(
+                html,
+                rf'<a\b[^>]*href="{re.escape(link)}"[^>]*>FFmpeg source kit · {re.escape(version)}</a>',
+            )
 
     def test_customer_guidance(self):
         for topic in ("preview frame", "Export all", ".media", "MKV", "MP4", "Audio",
