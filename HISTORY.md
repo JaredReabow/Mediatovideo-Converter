@@ -235,3 +235,7 @@ project history.
 ### Windows SDK runtime comparison
 
 - Extended the QA inventory to identify byte-identical Windows SDK UCRT redistributable files without logging machine paths. Runtime attribution and final notices remain subject to review.
+
+### Windows runtime provenance evidence
+
+- Recorded version-pinned upstream notice sources and binary hash comparisons. The SDK comparison did not identify the 44 app-local UCRT/API-set files, and the evidence remains incomplete for release.
