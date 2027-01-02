@@ -67,8 +67,13 @@ jobs:
           if project != expected or __version__ != expected:
               raise SystemExit(f"Candidate version mismatch: project={project}, app={__version__}, expected={expected}")
           notice = Path(os.environ["WINDOWS_RUNTIME_NOTICES"])
-          if not notice.is_file() or not notice.read_text(encoding="utf-8").strip():
+          if not notice.is_file():
               raise SystemExit(f"Missing or empty Windows runtime notices: {notice}; prepare and verify them before building")
+          notice_text = notice.read_text(encoding="utf-8").strip()
+          if not notice_text:
+              raise SystemExit(f"Missing or empty Windows runtime notices: {notice}; prepare and verify them before building")
+          if "FOR CANDIDATE TESTING ONLY" in notice_text.upper() or "INCOMPLETE VERSION-MATCHED NOTICE COMPILATION" in notice_text.upper():
+              raise SystemExit("Provisional testing-only Windows notices cannot be used for the production candidate; review and prepare the final notice file")
 
       - name: Install the pinned packager
         run: python -m pip install "pyinstaller==6.22.3"

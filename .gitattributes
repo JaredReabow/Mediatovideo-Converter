@@ -1,0 +1,2 @@
+# Preserve exact upstream notice bytes, including their original line endings.
+packaging/runtime-notices/windows-0.5.1-candidate.txt -text -diff

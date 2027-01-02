@@ -222,3 +222,8 @@ project history.
 
 - Prepared the Windows x64 candidate workflow with explicit version checks, selected runtime notice input, packaged notice verification and an encrypted executable and library hash inventory. Updated the capture helper and manual packaging examples for the new version.
 - The Windows notice inventory and corresponding-source support release remain prerequisites. No Windows candidate run or store submission has occurred.
+
+### Windows testing-only notice compilation for 0.5.1
+
+- Preserved version-matched Python, PyInstaller and CPython Tcl/Tk notice texts in an explicitly incomplete testing-only compilation. Its recorded upstream hashes are protected from line-ending conversion.
+- The production candidate workflow rejects that provisional compilation and requires a separately reviewed final runtime notice file. Build and inspect the Windows payload before preparing that file or submitting a release.

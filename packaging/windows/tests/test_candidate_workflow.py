@@ -62,6 +62,9 @@ class CandidateWorkflowTests(unittest.TestCase):
             def run_guard():
                 return subprocess.run([sys.executable, str(runner_script)], cwd=root, env=env, capture_output=True, text=True)
             self.assertIn("Missing or empty Windows runtime notices", run_guard().stderr)
+            provisional = ROOT / "packaging/runtime-notices/windows-0.5.1-candidate.txt"
+            notice.write_bytes(provisional.read_bytes())
+            self.assertIn("Provisional testing-only Windows notices cannot be used", run_guard().stderr)
             notice.write_text("runtime notice\n")
             self.assertEqual(run_guard().returncode, 0)
             (root / "pyproject.toml").write_text('[project]\nversion = "0.5.0"\n')

@@ -122,7 +122,9 @@ Windows media-tools ZIP with the workflow's pinned hashes and its corresponding
 source archive. The workflow checks that the source asset exists in the same
 release; it does not download or verify that archive. Provide a reviewed,
 nonempty `packaging/runtime-notices/windows-0.5.1.txt` matched to the runtime
-actually packaged. Neither prerequisite is created by the workflow. The
+actually packaged. The separate `windows-0.5.1-candidate.txt` is an incomplete
+compilation for testing only; the workflow rejects it even if copied to the
+final notice path. Neither prerequisite is created by the workflow. The
 existing encrypted-transport password secret remains required.
 
 The candidate carries the selected runtime notices into the MSIX and checks them
