@@ -12,6 +12,10 @@
 
 ## Store release in progress
 
+- [ ] Inventory runtime dependencies and corresponding notices for the actual Windows, Linux and submitted Mac packages.
+- [ ] Verify and wire version-matched runtime notices into each affected release pipeline, build and test 0.5.1, then submit store updates.
+- [ ] Verify the public Mac listing and add it to the website when Apple approves the queued 0.5.0 build.
+
 - [ ] Confirm distribution rights and preserve exact corresponding source and notices for the packaged third-party binaries.
 - [ ] Verify the Mac App Store sandbox build on macOS with the approved Tk runtime and the app's own provisioning profile.
 - [ ] Package, install, scan and exercise the Windows MSIX on a clean Windows system.

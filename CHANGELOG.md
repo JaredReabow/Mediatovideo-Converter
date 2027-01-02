@@ -2,6 +2,10 @@
 
 All notable changes to Mediatovideo Converter are recorded here.
 
+## [0.5.1] — Unreleased
+
+- Allow builders to stage explicitly selected runtime notices alongside existing FFmpeg notices. Includes a partial inventory for the 0.5.0 macOS sandbox build.
+
 ## [0.5.0] — 2026-12-30
 
 - Released [Windows x64 on the Microsoft Store](https://apps.microsoft.com/detail/9nf5wrhr0t4l) on 31 December 2026.

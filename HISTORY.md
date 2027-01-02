@@ -190,3 +190,8 @@ project history.
 
 - Microsoft confirmed the Windows x64 edition is available. The [public listing](https://apps.microsoft.com/detail/9nf5wrhr0t4l) identifies ReabowRotors as publisher and offers the app for A$2.10 in Australia.
 - Updated the product site and installation guide with the Microsoft Store link. Storefront verification did not include a purchase or a Store-origin install.
+
+### Runtime notices for the macOS 0.5.0 sandbox build
+
+- Added a supplemental, version-labelled notice file for runtime components observed in the installed macOS 0.5.0 sandbox build and an optional builder input to stage a caller-verified notice file. The inventory remains partial.
+- The submitted Mac build and live Windows and Linux packages have not been changed. Verify each final package and its bundled dependency notices before building and submitting a maintenance release.

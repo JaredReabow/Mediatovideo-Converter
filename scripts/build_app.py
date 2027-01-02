@@ -40,11 +40,35 @@ from mediatovideo_converter.converter import (
 DEFAULT_APPLICATION_NAME = "Mediatovideo Converter"
 MACOS_BUNDLE_IDENTIFIER = "com.jaredreabow.mediatovideo-converter"
 NOTICES_NAME = "THIRD-PARTY-NOTICES.txt"
+RUNTIME_NOTICES_NAME = "RUNTIME-NOTICES.txt"
 ToolRunner = Callable[[Sequence[str]], tuple[int, str]]
 
 
 class BuildError(RuntimeError):
     """Raised when the bundle cannot be produced or verified safely."""
+
+
+def build_app_read_runtime_notices(path: Path) -> bytes:
+    """Read an explicitly selected notice file before producing a bundle.
+
+    The caller must match the notice file to the actual packaged runtime.
+    """
+
+    try:
+        contents = path.read_bytes()
+        contents.decode("utf-8")
+    except (OSError, UnicodeError) as error:
+        raise BuildError(f"Cannot read runtime notices from {path}: {error}") from error
+    if not contents.strip():
+        raise BuildError(f"Runtime notices are empty: {path}")
+    return contents
+
+
+def build_app_stage_runtime_notices(documents_dir: Path, contents: bytes) -> str:
+    """Stage the caller-selected notices alongside the other bundle documents."""
+
+    (documents_dir / RUNTIME_NOTICES_NAME).write_bytes(contents)
+    return RUNTIME_NOTICES_NAME
 
 
 def build_app_pyinstaller_command(
@@ -346,11 +370,23 @@ def build_app_main(
         default=None,
         help="Provider licence file to copy into the bundle.",
     )
+    parser.add_argument(
+        "--runtime-notices",
+        type=Path,
+        default=None,
+        help="Optional UTF-8 runtime notice file matched to the packaged components.",
+    )
     arguments = parser.parse_args(argv)
     if arguments.store_managed and not (
         arguments.ffmpeg_license and arguments.ffmpeg_license.is_file()
     ):
         parser.error("--store-managed requires --ffmpeg-license with the provider's licence file.")
+    runtime_notices = None
+    if arguments.runtime_notices is not None:
+        try:
+            runtime_notices = build_app_read_runtime_notices(arguments.runtime_notices)
+        except BuildError as error:
+            parser.error(str(error))
     generated_utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
     try:
@@ -434,6 +470,9 @@ def build_app_main(
         tools_report, "Store package" if arguments.store_managed else _build_app_provider(arguments.ffmpeg_bin, ffmpeg),
         arguments.ffmpeg_license
     )
+    if runtime_notices is not None:
+        build_app_stage_runtime_notices(documents_dir, runtime_notices)
+        notices += f"Supplemental runtime notices: {RUNTIME_NOTICES_NAME}.\n"
     manifest = build_app_manifest(
         arguments.name,
         output_kind,
@@ -443,6 +482,8 @@ def build_app_main(
         license_name,
         generated_utc,
     )
+    if runtime_notices is not None:
+        manifest["licenses"]["runtime_notices"] = RUNTIME_NOTICES_NAME
     manifest["runtime"] = runtime_report
     if arguments.store_managed:
         # Customer-facing metadata should not contain the builder's user name.

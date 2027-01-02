@@ -7,6 +7,7 @@ import os
 import stat
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -390,6 +391,69 @@ class BuilderTests(unittest.TestCase):
         self.assertIn("gpl=True", notices)
         self.assertIn("not assumed", notices)
         self.assertIn("https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz", notices)
+
+    def test_selected_runtime_notices_are_staged_without_altering_content(self) -> None:
+        """The explicitly selected Mac notice is copied byte for byte."""
+
+        source = (build_app.REPOSITORY_ROOT / "packaging" / "runtime-notices"
+                  / "macos-0.5.0.txt")
+        contents = build_app.build_app_read_runtime_notices(source)
+        with tempfile.TemporaryDirectory() as temporary:
+            name = build_app.build_app_stage_runtime_notices(Path(temporary), contents)
+            staged = (Path(temporary) / name).read_bytes()
+        self.assertEqual(staged, source.read_bytes())
+        self.assertIn(b"Python 3.14.10", staged)
+        self.assertIn(b"PyInstaller 6.22.3", staged)
+        self.assertIn(b"OpenSSL 3.6.4", staged)
+        self.assertIn(b"not a complete inventory", staged)
+        self.assertIn(b"FFMPEG-LICENSE.txt", staged)
+
+    def test_selected_runtime_notices_must_be_readable_nonempty_utf8(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "notices.txt"
+            for data in (None, b"", b"  \n", b"\xff"):
+                if data is not None:
+                    path.write_bytes(data)
+                with self.subTest(data=data), self.assertRaises(build_app.BuildError):
+                    build_app.build_app_read_runtime_notices(path)
+
+    def test_builder_stages_selected_notices_and_preserves_ffmpeg_notice(self) -> None:
+        """Exercise the builder's packaging path with synthetic video tools."""
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            tools = root / "tools"
+            tools.mkdir()
+            embedded = root / "dist" / "Fixture" / "_internal" / "video_tools"
+            embedded.mkdir(parents=True)
+            for name in ("ffmpeg", "ffprobe"):
+                filename = f"{name}{_TOOL_SUFFIX}"
+                (tools / filename).write_bytes(b"input-tool")
+                (embedded / filename).write_bytes(b"embedded-tool")
+            ffmpeg_notice = root / "provider.txt"
+            ffmpeg_notice.write_text("FFmpeg provider notice\n", encoding="utf-8")
+            runtime_path = (build_app.REPOSITORY_ROOT / "packaging"
+                            / "runtime-notices" / "macos-0.5.0.txt")
+            simulated_platform = "win32" if os.name == "nt" else "linux"
+            with mock.patch.object(sys, "platform", simulated_platform), mock.patch.object(
+                build_app.subprocess, "run", return_value=types.SimpleNamespace(returncode=0)
+            ):
+                code = build_app.build_app_main(
+                    ["--name", "Fixture", "--store-managed",
+                     "--ffmpeg-bin", str(tools), "--ffmpeg-license", str(ffmpeg_notice),
+                     "--runtime-notices", str(runtime_path),
+                     "--output-dir", str(root / "dist"), "--work-dir", str(root / "work")],
+                    preflight=lambda: {"ok": True},
+                    runner=fake_tool_runner(),
+                )
+            output = root / "dist" / "Fixture"
+            self.assertEqual(code, 0)
+            self.assertEqual((output / "FFMPEG-LICENSE.txt").read_bytes(), ffmpeg_notice.read_bytes())
+            self.assertEqual((output / "RUNTIME-NOTICES.txt").read_bytes(), runtime_path.read_bytes())
+            self.assertIn("Supplemental runtime notices: RUNTIME-NOTICES.txt",
+                          (output / "THIRD-PARTY-NOTICES.txt").read_text(encoding="utf-8"))
+            manifest = json.loads((output / "BUILD-MANIFEST.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["licenses"]["runtime_notices"], "RUNTIME-NOTICES.txt")
 
     def test_embedded_tool_verification_flags_missing_tools(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
