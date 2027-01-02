@@ -243,3 +243,7 @@ project history.
 ### Windows Store system runtime preparation
 
 - Changed only generated Windows Store bundles to omit the 44 inventoried UCRT/API-set files while retaining the Visual C++ runtime DLLs. This makes those builds rely on the Windows system runtime; native compatibility verification and final notices remain pending.
+
+### Windows framework and notice preparation
+
+- Prepared a provisional static-dependency notice supplement and QA tools for Microsoft framework evidence and package-inventory comparison. These are not final notices and are not yet integrated into the production release workflow.
