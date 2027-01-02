@@ -85,7 +85,7 @@ jobs:
         run: |
           $pythonRoot = python -c "import sys; print(sys.base_prefix)"
           if ($LASTEXITCODE) { throw "Cannot locate Python" }
-          python scripts/ci/inventory_windows_runtime.py --package "$env:QA_ROOT/qa.msix" --stage "$env:QA_ROOT/qa.staging" --origin "python=$pythonRoot" --origin "system=$env:SystemRoot/System32" --origin "media=$env:QA_ROOT/tools/bin" --runtime-notices "packaging/runtime-notices/windows-0.5.1-candidate.txt" --ffmpeg-notices "$env:QA_ROOT/FFMPEG-LICENSE.txt" --output "$env:QA_ROOT/runtime-inventory.json" --emit-log
+          python scripts/ci/inventory_windows_runtime.py --package "$env:QA_ROOT/qa.msix" --stage "$env:QA_ROOT/qa.staging" --origin "python=$pythonRoot" --origin "system=$env:SystemRoot/System32" --origin "media=$env:QA_ROOT/tools/bin" --discover-sdk-ucrt --runtime-notices "packaging/runtime-notices/windows-0.5.1-candidate.txt" --ffmpeg-notices "$env:QA_ROOT/FFMPEG-LICENSE.txt" --output "$env:QA_ROOT/runtime-inventory.json" --emit-log
           if ($LASTEXITCODE) { throw "Runtime inventory failed" }
       - name: Remove QA scratch files
         if: always()

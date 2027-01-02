@@ -231,3 +231,7 @@ project history.
 ### Windows runtime inventory QA preparation
 
 - Added a restricted QA workflow and metadata inventory helper for an unsigned package with provisional notices. The workflow logs sanitised hashes and runtime metadata; it does not publish the package or upload an artifact. Windows execution and final notices remain pending.
+
+### Windows SDK runtime comparison
+
+- Extended the QA inventory to identify byte-identical Windows SDK UCRT redistributable files without logging machine paths. Runtime attribution and final notices remain subject to review.
