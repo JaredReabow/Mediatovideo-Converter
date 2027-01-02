@@ -247,3 +247,7 @@ project history.
 ### Windows framework and notice preparation
 
 - Prepared a provisional static-dependency notice supplement and QA tools for Microsoft framework evidence and package-inventory comparison. These are not final notices and are not yet integrated into the production release workflow.
+
+### Windows framework export evidence
+
+- Prepared an isolated QA probe to verify the SDK runtime framework signature and compare its exports with packaged native imports. A static result cannot replace an installed-package test.
