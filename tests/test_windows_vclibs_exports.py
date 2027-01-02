@@ -66,7 +66,7 @@ class VCLibsExportEvidenceTests(unittest.TestCase):
             probe, "windows_framework_pe_imports", return_value=self.imports
         ), mock.patch.object(probe, "windows_vclibs_exports", return_value=self.exports):
             return probe.windows_vclibs_probe(self.root, self.internal,
-                                               signature_check=lambda *args: signature)
+                                               signature_check=lambda *args: (signature, {"stage": "fixture"}))
 
     def test_signed_matching_sdk_and_all_import_types(self) -> None:
         self.write_package()
@@ -143,10 +143,13 @@ class VCLibsExportEvidenceTests(unittest.TestCase):
         self.write_package()
         with mock.patch.dict(probe.os.environ, {"SystemRoot": str(self.root / "Windows")}), mock.patch.object(
             probe.subprocess, "run", side_effect=[types.SimpleNamespace(returncode=0),
-                                                    types.SimpleNamespace(returncode=2)]
+                                                    types.SimpleNamespace(returncode=18, stdout=b"MVSC1|18|11")]
         ) as run:
-            status = probe.windows_vclibs_signature(self.package, self.root, self.identity["publisher"])
+            status, diagnostic = probe.windows_vclibs_signature(self.package, self.root, self.identity["publisher"])
         self.assertEqual(status, "signer-publisher-mismatch")
+        self.assertEqual(diagnostic["stage"], "signer-publisher")
+        self.assertEqual(diagnostic["powershell_exit_code"], 18)
+        self.assertEqual(diagnostic["stdin_bytes_received"], 11)
         self.assertEqual(run.call_count, 2)
         self.assertEqual(run.call_args_list[0].args[0][1:3], ["verify", "/pa"])
         self.assertTrue(all(call.kwargs["capture_output"] for call in run.call_args_list))
@@ -159,7 +162,7 @@ class VCLibsExportEvidenceTests(unittest.TestCase):
         self.assertNotIn("$cms.Certificates", command)
         self.assertNotIn(str(self.root), command)
         with mock.patch.object(probe.subprocess, "run", return_value=types.SimpleNamespace(returncode=1)):
-            self.assertEqual(probe.windows_vclibs_signature(self.package, self.root, "publisher"), "signature-untrusted")
+            self.assertEqual(probe.windows_vclibs_signature(self.package, self.root, "publisher")[0], "signature-untrusted")
 
     def test_signer_rejects_missing_header_duplicate_and_unverified_cms(self) -> None:
         sdk_tool = self.root / "Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe"
@@ -169,18 +172,20 @@ class VCLibsExportEvidenceTests(unittest.TestCase):
         with zipfile.ZipFile(self.package, "a") as archive:
             archive.writestr("APPXSIGNATURE.P7X", b"PKCXother")
         with mock.patch.object(probe.subprocess, "run", return_value=types.SimpleNamespace(returncode=0)) as run:
-            self.assertEqual(probe.windows_vclibs_signature(self.package, self.root, "publisher"), "signer-structure-invalid")
+            self.assertEqual(probe.windows_vclibs_signature(self.package, self.root, "publisher")[0], "signer-structure-invalid")
             self.assertEqual(run.call_count, 1)
         with zipfile.ZipFile(self.package, "w") as archive:
             archive.writestr("AppxSignature.p7x", b"WRONG-header")
         with mock.patch.object(probe.subprocess, "run", return_value=types.SimpleNamespace(returncode=0)):
-            self.assertEqual(probe.windows_vclibs_signature(self.package, self.root, "publisher"), "signer-structure-invalid")
+            self.assertEqual(probe.windows_vclibs_signature(self.package, self.root, "publisher")[0], "signer-structure-invalid")
         self.write_package()
         with mock.patch.dict(probe.os.environ, {"SystemRoot": str(self.root / "Windows")}), mock.patch.object(
             probe.subprocess, "run", side_effect=[types.SimpleNamespace(returncode=0),
-                                                    types.SimpleNamespace(returncode=1)]
+                                                    types.SimpleNamespace(returncode=16, stdout=b"MVSC1|16|11")]
         ):
-            self.assertEqual(probe.windows_vclibs_signature(self.package, self.root, "publisher"), "signer-check-unavailable")
+            status, diagnostic = probe.windows_vclibs_signature(self.package, self.root, "publisher")
+            self.assertEqual(status, "signer-check-unavailable")
+            self.assertEqual(diagnostic["stage"], "cms-signature-or-chain-verification")
 
     def test_signer_rejects_missing_or_multiple_signers(self) -> None:
         sdk_tool = self.root / "Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe"
@@ -189,9 +194,73 @@ class VCLibsExportEvidenceTests(unittest.TestCase):
         self.write_package()
         with mock.patch.dict(probe.os.environ, {"SystemRoot": str(self.root / "Windows")}), mock.patch.object(
             probe.subprocess, "run", side_effect=[types.SimpleNamespace(returncode=0),
-                                                    types.SimpleNamespace(returncode=3)]
+                                                    types.SimpleNamespace(returncode=15, stdout=b"MVSC1|15|11")]
         ):
-            self.assertEqual(probe.windows_vclibs_signature(self.package, self.root, "publisher"), "signer-structure-invalid")
+            self.assertEqual(probe.windows_vclibs_signature(self.package, self.root, "publisher")[0], "signer-structure-invalid")
+
+    def test_signer_reports_each_fixed_stage_and_only_safe_counts(self) -> None:
+        sdk_tool = self.root / "Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe"
+        sdk_tool.parent.mkdir(parents=True)
+        sdk_tool.write_bytes(b"fixture")
+        self.write_package()
+        stages = {
+            0: (11, "verified", "verified"),
+            11: (-1, "signer-check-unavailable", "assembly-load"),
+            12: (-1, "signer-check-unavailable", "stdin-read"),
+            13: (0, "signer-check-unavailable", "stdin-length-mismatch"),
+            14: (11, "signer-check-unavailable", "cms-decode"),
+            15: (11, "signer-structure-invalid", "signer-count"),
+            16: (11, "signer-check-unavailable", "cms-signature-or-chain-verification"),
+            17: (11, "signer-structure-invalid", "signer-certificate"),
+            18: (11, "signer-publisher-mismatch", "signer-publisher"),
+        }
+        for code, (received, expected_status, expected_stage) in stages.items():
+            with self.subTest(stage=expected_stage), mock.patch.dict(
+                probe.os.environ, {"SystemRoot": str(self.root / "Windows")}
+            ), mock.patch.object(probe.subprocess, "run", side_effect=[
+                types.SimpleNamespace(returncode=0),
+                types.SimpleNamespace(returncode=code, stdout=f"MVSC1|{code}|{received}".encode()),
+            ]):
+                status, diagnostic = probe.windows_vclibs_signature(self.package, self.root, "publisher")
+                self.assertEqual(status, expected_status)
+                self.assertEqual(diagnostic["stage"], expected_stage)
+                self.assertEqual(diagnostic["signtool_exit_code"], 0)
+                self.assertEqual(diagnostic["powershell_exit_code"], code)
+                self.assertEqual(diagnostic["stdin_bytes_expected"], 11)
+                self.assertEqual(diagnostic["stdin_bytes_received"], None if received < 0 else received)
+                self.assertNotIn(str(self.root), str(diagnostic))
+
+    def test_missing_or_forged_diagnostic_cannot_claim_verification(self) -> None:
+        sdk_tool = self.root / "Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe"
+        sdk_tool.parent.mkdir(parents=True)
+        sdk_tool.write_bytes(b"fixture")
+        self.write_package()
+        for code, stdout, expected_stage in ((1, b"private path and exception", "powershell-no-diagnostic"),
+                                              (0, b"MVSC1|0|0", "powershell-invalid-diagnostic"),
+                                              (0, b"MVSC1|16|11", "powershell-invalid-diagnostic")):
+            with self.subTest(stage=expected_stage), mock.patch.dict(
+                probe.os.environ, {"SystemRoot": str(self.root / "Windows")}
+            ), mock.patch.object(probe.subprocess, "run", side_effect=[
+                types.SimpleNamespace(returncode=0), types.SimpleNamespace(returncode=code, stdout=stdout),
+            ]):
+                status, diagnostic = probe.windows_vclibs_signature(self.package, self.root, "publisher")
+                self.assertEqual(status, "signer-check-unavailable")
+                self.assertEqual(diagnostic["stage"], expected_stage)
+                self.assertNotIn("private", str(diagnostic))
+
+    def test_powershell_startup_error_is_reported_without_exception_text(self) -> None:
+        sdk_tool = self.root / "Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe"
+        sdk_tool.parent.mkdir(parents=True)
+        sdk_tool.write_bytes(b"fixture")
+        self.write_package()
+        with mock.patch.dict(probe.os.environ, {"SystemRoot": str(self.root / "Windows")}), mock.patch.object(
+            probe.subprocess, "run", side_effect=[types.SimpleNamespace(returncode=0), OSError("private path")]
+        ):
+            status, diagnostic = probe.windows_vclibs_signature(self.package, self.root, "publisher")
+        self.assertEqual(status, "signature-check-unavailable")
+        self.assertEqual(diagnostic["stage"], "powershell-startup")
+        self.assertEqual(diagnostic["signtool_exit_code"], 0)
+        self.assertNotIn("private", str(diagnostic))
 
     def test_multiblock_member_is_checked_in_64k_chunks(self) -> None:
         data = b"a" * 65536 + b"tail"
